@@ -1,6 +1,6 @@
 # Evaluation Data Contracts (Explanatory Guide)
 
-This document provides human-readable examples and field explanations for Skill Engineering artifacts. Executable Draft 2020-12 JSON Schemas live in `skill-optimizer/references/schemas/` (`criterion.schema.json`, `evals.schema.json`, `grading.schema.json`, `comparison.schema.json`, `blind-mapping.schema.json`, `canonical-record.schema.json`, `benchmark.schema.json`, `quality-gates.schema.json`). Do not treat prose examples in this file as executable validators.
+This document provides human-readable examples and field explanations for Skill Engineering artifacts. Executable Draft 2020-12 JSON Schemas live in `~/.gemini/config/plugins/eng-flow/contracts/schemas/` (`criterion.schema.json`, `evals.schema.json`, `grading.schema.json`, `comparison.schema.json`, `blind-mapping.schema.json`, `canonical-record.schema.json`, `benchmark.schema.json`, `quality-gates.schema.json`). Do not treat prose examples in this file as executable validators.
 
 ---
 
@@ -497,7 +497,7 @@ Each graded criterion references `criterion_id` with `status` in `PASS | FAIL | 
 
 ### `blind_mapping.json` (Orchestrator-Only Unblinding Metadata)
 
-Stored outside Comparator's inputs (`blind_mappings/run-<N>.json`), mapping `A`/`B` to real configurations with `blind_integrity.mapping_withheld_from_comparator: true`. Consumed by `skill-optimizer/scripts/adapt_comparator.py` AFTER Comparator writes raw `comparison.json`.
+Stored outside Comparator's inputs (`blind_mappings/run-<N>.json`), mapping `A`/`B` to real configurations with `blind_integrity.mapping_withheld_from_comparator: true`. Consumed by `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/adapt_comparator.py` AFTER Comparator writes raw `comparison.json`.
 
 ### `benchmark.json` Metadata & Evidence Separation
 

@@ -203,11 +203,11 @@ If no expectations were provided, omit the `expectation_results` field entirely.
 ## Blinding Integrity & Post-Comparison Unblinding Handoff
 
 1. **Strict Blind Boundary**: The orchestrator MUST NOT pass ANY real configuration names (standard OR custom, e.g., `candidate-release-2026`, `baseline-stable`, `with_skill`, `without_skill`), directory paths containing config names, logs, or A/B mapping into the Comparator prompt. Raw `comparison.json` MUST NOT contain a `mapping` field or reference `blind_mapping*.json`. `adapt_comparator.py` scans all fields dynamically for both standard and custom mapped configuration tokens.
-2. **External Mapping File**: The orchestrator stores the A/B identity mapping separately at `blind_mappings/run-<N>.json` (or `blind_mapping-run-<N>.json`) conforming to `references/schemas/blind-mapping.schema.json`, with `blind_integrity.mapping_withheld_from_comparator: true`.
+2. **External Mapping File**: The orchestrator stores the A/B identity mapping separately at `blind_mappings/run-<N>.json` (or `blind_mapping-run-<N>.json`) conforming to `~/.gemini/config/plugins/eng-flow/contracts/schemas/blind-mapping.schema.json`, with `blind_integrity.mapping_withheld_from_comparator: true`.
 3. **Preserve Raw Output & Verifiable Integrity**: Never overwrite `comparison.json`. Optionally record `comparison_sha256` in `blind_mapping.json`. After Comparator finishes, unblind via `adapt_comparator.py`, which binds SHA-256 digests (`integrity_proof`) of both `comparison.json` and `blind_mapping.json` into the Canonical Record. `aggregate_benchmark.py` never trusts a bare `blind_integrity_valid: true` flag and independently re-verifies every pre-generated Canonical Record against its raw sources:
 
 ```bash
-python3 scripts/adapt_comparator.py <comparison.json> <blind_mapping.json> -o canonical_records/comparator-eval-<id>-run-<N>.json
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/adapt_comparator.py <comparison.json> <blind_mapping.json> -o canonical_records/comparator-eval-<id>-run-<N>.json
 ```
 
 4. **Two Evidence Cases**:

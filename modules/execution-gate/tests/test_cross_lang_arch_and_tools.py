@@ -13,10 +13,11 @@ import tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
+TOOLS_ROOT = KIT.parent.parent / "tools"
 RUNNER = KIT / "checks" / "run.py"
 TEMPLATE_ROOT = KIT / "checks" / "template"
-if str(TEMPLATE_ROOT) not in sys.path:
-    sys.path.insert(0, str(TEMPLATE_ROOT))
+if str(TOOLS_ROOT) not in sys.path:
+    sys.path.insert(0, str(TOOLS_ROOT))
 
 from eng_checks import arch, ts_guard  # noqa: E402
 
@@ -180,7 +181,7 @@ def test_monorepo_cli_mode_arch_enforces_cross_language_layer_rules() -> None:
         repo = Path(td) / "monorepo"
         _init_git_repo(repo)
         (repo / "tools").mkdir()
-        shutil.copytree(TEMPLATE_ROOT / "eng_checks", repo / "tools" / "eng_checks")
+        shutil.copytree(TOOLS_ROOT / "eng_checks", repo / "tools" / "eng_checks")
         (repo / "layer_rules.toml").write_text(
             'dirs = ["backend", "frontend"]\n'
             'write_sql_allowed_prefixes = ["backend/data/", "frontend/data/"]\n'

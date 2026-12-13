@@ -6,7 +6,7 @@ description: "Execute a multi-ticket spec across its blocking frontier using par
 
 Execute an entire multi-ticket spec on a single **integration branch**, driving the task graph frontier with parallel fresh-context subagents.
 
-Follow the unified tracker resolution policy (`eng-flow/references/TRACKER-ROUTING.md`): (1) use the repository's explicitly configured issue tracker if provided; (2) otherwise reuse the tracker where the spec and tickets already live, or a tracker explicitly specified by the user; (3) otherwise default to `local-markdown` under `.scratch/<feature-slug>/`. Do NOT auto-switch to GitHub MCP merely because the tool is available or the repo is hosted on GitHub. If the selected remote tracker is temporarily unavailable, block and report instead of silently switching backends.
+Follow the unified tracker resolution policy (`~/.gemini/config/plugins/eng-flow/modules/workflow-core/skills/eng-flow/references/TRACKER-ROUTING.md`): (1) use the repository's explicitly configured issue tracker if provided; (2) otherwise reuse the tracker where the spec and tickets already live, or a tracker explicitly specified by the user; (3) otherwise default to `local-markdown` under `.scratch/<feature-slug>/`. Do NOT auto-switch to GitHub MCP merely because the tool is available or the repo is hosted on GitHub. If the selected remote tracker is temporarily unavailable, block and report instead of silently switching backends.
 
 Communicate with subagents via sparse **context pointers** (spec, tickets, research notes, commit SHAs) rather than duplicating large text blocks. Start every subagent with a fresh context window and run **implementer subagents** in parallel whenever the frontier allows.
 

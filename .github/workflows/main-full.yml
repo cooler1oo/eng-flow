@@ -17,5 +17,14 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]" # 换成你项目的安装命令
+      - name: 全量静态、架构与治理检查
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy
+          python -B -m tools.eng_checks --arch
+          python -B -m tools.eng_checks --ts-guard
+          python -B -m tools.doc_checks --all
+          python -B scripts/docs_governance.py --check-consistency
       - name: 全部测试（包括慢测试）
         run: pytest # JS/TS：npx vitest run；Go：go test ./...

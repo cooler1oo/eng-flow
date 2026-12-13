@@ -11,9 +11,10 @@ import tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
+TOOLS_ROOT = KIT.parent.parent / "tools"
 TEMPLATE_ROOT = KIT / "checks" / "template"
-if str(TEMPLATE_ROOT) not in sys.path:
-    sys.path.insert(0, str(TEMPLATE_ROOT))
+if str(TOOLS_ROOT) not in sys.path:
+    sys.path.insert(0, str(TOOLS_ROOT))
 
 from eng_checks import ts_guard  # noqa: E402
 
@@ -242,7 +243,7 @@ def test_cli_ts_guard_and_run_py_integration_in_temp_git_repo() -> None:
         _git(repo, "config", "user.email", "test@example.com")
 
         (repo / "tools").mkdir()
-        shutil.copytree(TEMPLATE_ROOT / "eng_checks", repo / "tools" / "eng_checks")
+        shutil.copytree(TOOLS_ROOT / "eng_checks", repo / "tools" / "eng_checks")
         shutil.copy2(TEMPLATE_ROOT / "layer_rules.toml", repo / "layer_rules.toml")
 
         src_dir = repo / "frontend" / "src"

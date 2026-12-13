@@ -2,7 +2,7 @@
 
 These thresholds and evaluation rules are the **single source of truth** for the local Skill Engineering Workflow release gate. They are local project policies, NOT official Anthropic or Tessl industry standards.
 
-Machine-executable enforcement lives in `scripts/evaluate_quality_gates.py` (output validated against `skill-optimizer/references/schemas/quality-gates.schema.json`).
+Machine-executable enforcement lives in `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/evaluate_quality_gates.py` (output validated against `~/.gemini/config/plugins/eng-flow/contracts/schemas/quality-gates.schema.json`).
 
 ## Release Gate Table
 
@@ -40,18 +40,18 @@ Natural-trigger results are mandatory evidence, while the 90% thresholds are pol
 
 Overall release status MUST NOT be higher than the weakest required gate:
 
-- **PASS** (`can_persist: true`): Every mandatory gate passes (with natural-trigger targets met or a valid user-approved low-impact exception). Persistence via `skills:save_skill` or `skills:update_skill` is allowed.
+- **PASS** (`can_persist: true`): Every mandatory gate passes (with natural-trigger targets met or a valid user-approved low-impact exception). Persistence via `scripts/install_plugin.py --install --verify` or global skill publishing is allowed.
 - **PARTIAL PASS** (`can_persist: false`): Core workflow runs, but specific capabilities are unverified or incomplete. Not release approval.
 - **FAIL** (`can_persist: false`): One or more mandatory gates fail (Review < 85, validator critical error, Core < 100%, Critical regression, Bucket D regression, non-positive weighted uplift, or unapproved/high-impact trigger failure).
 - **BLOCKED** (`can_persist: false`): Missing required evidence, `< 3` repeats, `LEGACY_UNWEIGHTED` or `SUBJECTIVE_ONLY` data lacking structured criteria, incomplete measurement coverage (`NOT_MEASURED`), or missing required external dependency.
 
-**Mandatory Persistence Guard**: Whenever `status != "PASS"` (`can_persist == false`), DO NOT call `skills:save_skill` or `skills:update_skill`.
+**Mandatory Persistence Guard**: Whenever `status != "PASS"` (`can_persist == false`), DO NOT sync or persist the skill into global plugin/skill directories (enforced fail-closed by `execution-gate`).
 
 ## Machine Verification Command
 
 ```bash
-python3 06-skill-engineering/skill-engineering/scripts/evaluate_quality_gates.py \
-  --review /tmp/review_score.json \
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/evaluate_quality_gates.py \
+  --review <temp-dir>/review_score.json \
   --benchmark <eval-workspace>/iteration-N/benchmark.json \
   --trigger-eval <eval-workspace>/iteration-N/trigger_eval.json \
   --output <eval-workspace>/iteration-N/quality_gates_report.json

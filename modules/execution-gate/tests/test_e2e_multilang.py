@@ -17,6 +17,10 @@ import sys
 import uuid
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.slow
+
 ROOT = Path(__file__).resolve().parent.parent
 ADAPTER = ROOT / "scripts" / "agate.py"
 CHECKS_RUN = ROOT / "checks" / "run.py"

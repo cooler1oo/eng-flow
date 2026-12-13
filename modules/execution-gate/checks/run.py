@@ -20,6 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "template"
+TOOLS_ROOT = HERE.parents[2] / "tools"
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__"}
 PROFILE_SKIP_DIRS = SKIP_DIRS | {"dist", "build", "tools"}
 WORKSPACE_CONTAINERS = ("apps", "packages", "services", "libs")
@@ -352,7 +353,17 @@ def status(target: Path) -> int:
     return 0
 
 
-def install(target: Path) -> int:
+def resolve_tools_source(pkg: str) -> Path:
+    """定位唯一的检查工具源码目录（优先仓库/插件根 tools/<pkg>，兼容回退 template/<pkg>）。"""
+    for candidate in (TOOLS_ROOT / pkg, TEMPLATE / pkg):
+        if candidate.is_dir():
+            return candidate
+    raise FileNotFoundError(
+        f"未找到检查工具源码目录：{pkg}（已查找 {TOOLS_ROOT} 与 {TEMPLATE}）"
+    )
+
+
+def install(target: Path, force: bool = False) -> int:
     repo_root = find_git_root(target)
     if repo_root is None:
         print("[checks] 目标还不是 git 仓库，先 git init")
@@ -361,16 +372,22 @@ def install(target: Path) -> int:
     profile = detect_language_profile(target)
     print(f"[checks] Language Profile: {format_language_profile(profile)}")
     for name in (".pre-commit-config.yaml", "layer_rules.toml"):
-        shutil.copy2(TEMPLATE / name, target / name)
+        dest_cfg = target / name
+        if dest_cfg.exists() and not force:
+            print(f"  跳过 {name}（已存在，如需覆写请传 --force）")
+            continue
+        shutil.copy2(TEMPLATE / name, dest_cfg)
         print(f"  写入 {name}")
     for pkg in ("eng_checks", "doc_checks"):
+        src = resolve_tools_source(pkg)
         dest = target / "tools" / pkg
+        if dest.exists() and src.resolve() == dest.resolve():
+            print(f"  跳过 tools/{pkg}/（源目录与目标目录相同）")
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             shutil.rmtree(dest)
-        shutil.copytree(
-            TEMPLATE / pkg, dest, ignore=shutil.ignore_patterns("__pycache__")
-        )
+        shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
         print(f"  写入 tools/{pkg}/")
     cmd = [sys.executable, "-m", "pre_commit", "install"]
     for hook in HOOKS:
@@ -450,13 +467,18 @@ def main() -> int:
     ap.add_argument("--mode", choices=["arch", "guard", "all"], default="arch")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--install", action="store_true")
+    ap.add_argument(
+        "--force",
+        action="store_true",
+        help="配合 --install 使用：强制覆写目标项目已有的 .pre-commit-config.yaml 与 layer_rules.toml",
+    )
     args = ap.parse_args()
     target = Path(args.target).resolve()
     if not target.is_dir():
         print(f"[checks] 目标不是目录：{target}")
         return 2
     if args.install:
-        return install(target)
+        return install(target, force=args.force)
     if args.status:
         return status(target)
 

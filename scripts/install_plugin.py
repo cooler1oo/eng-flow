@@ -2,7 +2,7 @@
 """Zero-drift plugin synchronizer and SHA-256 verifier for eng-flow.
 
 Syncs plugin runtime assets (`plugin.json`, `hooks.json`, `contracts/`,
-`modules/`, `workflows/`) from this repository into the target Antigravity
+`modules/`, `rules/`, `tools/`, `workflows/`) from this repository into the target Antigravity
 plugin directory and verifies byte-for-byte SHA-256 parity.
 """
 
@@ -18,7 +18,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSET_FILES: tuple[str, ...] = ("plugin.json", "hooks.json")
-ASSET_DIRS: tuple[str, ...] = ("contracts", "modules", "workflows")
+ASSET_DIRS: tuple[str, ...] = ("contracts", "modules", "rules", "tools", "workflows")
 SKIP_DIR_NAMES: frozenset[str] = frozenset(
     {"__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 )
@@ -27,6 +27,12 @@ SKIP_FILE_NAMES: frozenset[str] = frozenset({".DS_Store"})
 SKIP_REL_PREFIXES: tuple[str, ...] = (
     "modules/execution-gate/data",
     "modules/execution-gate/adopted.json",
+)
+# 源仓库内不打包为插件运行资产的路径；若目标目录历史遗留则由 --install 自动清理
+SOURCE_EXCLUDE_PREFIXES: tuple[str, ...] = (
+    "modules/execution-gate/hooks.json",
+    "modules/execution-gate/plugin.json",
+    "modules/execution-gate/tests",
 )
 
 
@@ -63,6 +69,13 @@ def _is_skipped(rel_posix: str) -> bool:
     return False
 
 
+def _is_source_excluded(rel_posix: str) -> bool:
+    for prefix in SOURCE_EXCLUDE_PREFIXES:
+        if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
+            return True
+    return False
+
+
 def collect_source_assets(source_root: Path) -> dict[str, Path]:
     """Collect all managed plugin asset files relative to source_root (POSIX keys)."""
     root = source_root.resolve()
@@ -82,7 +95,7 @@ def collect_source_assets(source_root: Path) -> dict[str, Path]:
             if not path.is_file():
                 continue
             rel = path.relative_to(root).as_posix()
-            if _is_skipped(rel):
+            if _is_skipped(rel) or _is_source_excluded(rel):
                 continue
             assets[rel] = path
 

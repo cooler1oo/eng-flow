@@ -44,7 +44,7 @@ python scripts/check_upstream.py --offline
    python -m pytest tests/ -m "not slow" -q
    python scripts/docs_governance.py --check-all --mode working-tree
    ```
-6. **若修改了插件运行时资产**（`plugin.json`、`hooks.json`、`contracts/`、`modules/`、`workflows/`），同步到本机并验哈希：
+6. **若修改了插件运行时资产**（`plugin.json`、`hooks.json`、`contracts/`、`modules/`、`rules/`、`workflows/`），同步到本机并验哈希：
    ```powershell
    python scripts/install_plugin.py --install --verify
    ```
@@ -76,9 +76,9 @@ python scripts/check_upstream.py --offline
 
 ### 5.1 两层独立闸门如何配合
 
-1. **第一层（Harness 内部 Agent 任务完成闸门）**：
-   - 位置：`modules/execution-gate/scripts/gate_core.py` 的 `cmd_stop()` 调用 `scripts/docs_governance.py --check-all --mode working-tree`。
-   - 阻断方式：返回非 0 退出码时，`gate_core.py` 以 `sys.exit(2)` 退出，`agate.py` 返回 `{"decision": "continue", "reason": "..."}`，**强制阻止 Agent 结束任务**，直到文档同步合格。
+1. **第一层（本地 `pre-commit` 提交前项目质量闸）**：
+   - 位置：`.pre-commit-config.yaml` 中的 `docs-governance` 钩子，调用 `python -B scripts/docs_governance.py --check-all --mode staged`。
+   - 职责解耦：文档同步治理在提交前与 PR 阶段强拦截，不再挂载于全局 `Stop` 钩子，避免与 `Stop` 8 秒超时预算冲突以及误锁中途提问或 `handoff` 暂停。
 2. **第二层（GitHub 独立合并闸门）**：
    - 位置：`.github/workflows/docs-governance.yml`（Job 名称：`docs-governance`），配合 GitHub `main` 分支保护的 Required Status Check。
    - 独立性保证：完全在 GitHub 云端干净环境中，直接基于 `git diff origin/main...HEAD` 与仓库文件独立运行 `scripts/docs_governance.py --check-all --mode pr --base origin/main`，**绝不读取也不信任第一层的任何本地声明**。

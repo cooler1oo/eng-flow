@@ -383,6 +383,10 @@ def _extract_grader_run(
             )
             criteria_mode = "INVALID"
 
+    summary_dict: dict[str, Any] = summary if isinstance(summary, dict) else {}
+    timing_dict: dict[str, Any] = timing if isinstance(timing, dict) else {}
+    metrics_dict: dict[str, Any] = metrics if isinstance(metrics, dict) else {}
+
     if weighted_info is not None:
         passed = weighted_info["passed"]
         failed = weighted_info["failed"]
@@ -392,10 +396,10 @@ def _extract_grader_run(
         measurement_coverage = weighted_info["measurement_coverage"]
         not_measured = weighted_info["not_measured"]
     else:
-        passed = numeric(summary.get("passed"))
-        failed = numeric(summary.get("failed"))
-        total = numeric(summary.get("total"))
-        pass_rate = numeric(summary.get("pass_rate"))
+        passed = numeric(summary_dict.get("passed"))
+        failed = numeric(summary_dict.get("failed"))
+        total = numeric(summary_dict.get("total"))
+        pass_rate = numeric(summary_dict.get("pass_rate"))
         weighted_score = None
         measurement_coverage = None
         not_measured = 0
@@ -415,21 +419,21 @@ def _extract_grader_run(
                 f"Inconsistent grading counts in {grading_file}; pass_rate omitted"
             )
             pass_rate = None
-        elif counts_valid:
+        elif counts_valid and passed is not None and total is not None:
             pass_rate = passed / total
         elif pass_rate is not None and not 0 <= pass_rate <= 1:
             errors.append(f"pass_rate outside [0, 1] in {grading_file}; omitted")
             pass_rate = None
 
-    duration = numeric(timing.get("total_duration_seconds"))
+    duration = numeric(timing_dict.get("total_duration_seconds"))
     if duration is None:
         duration = numeric(timing_data.get("total_duration_seconds"))
     tokens = numeric(timing_data.get("total_tokens"))
     if tokens is None:
-        tokens = numeric(metrics.get("total_tokens"))
-    output_chars = numeric(metrics.get("output_chars"))
-    tool_calls = numeric(metrics.get("total_tool_calls"))
-    err_count = numeric(metrics.get("errors_encountered"))
+        tokens = numeric(metrics_dict.get("total_tokens"))
+    output_chars = numeric(metrics_dict.get("output_chars"))
+    tool_calls = numeric(metrics_dict.get("total_tool_calls"))
+    err_count = numeric(metrics_dict.get("errors_encountered"))
     duration, tokens, output_chars, tool_calls, err_count = (
         v if v is None or v >= 0 else None
         for v in (duration, tokens, output_chars, tool_calls, err_count)
@@ -911,7 +915,9 @@ def _analyze_criteria_and_buckets(
         criteria_mode = "STRUCTURED"
     elif "STRUCTURED" in modes and len(modes) > 1:
         criteria_mode = "INVALID"
-        validation_errors.append(f"Mixed criteria modes across runs: {sorted(modes)}")
+        validation_errors.append(
+            f"Mixed criteria modes across runs: {sorted(str(m) for m in modes)}"
+        )
     elif "INVALID" in modes:
         criteria_mode = "INVALID"
     else:
@@ -1105,7 +1111,11 @@ def _analyze_criteria_and_buckets(
                     if missing_pairs > 0 or not l_vals:
                         c_status = "UNKNOWN_INCOMPLETE"
                         incomplete_crit.append(f"{ev_key}:{cid}")
-                    elif cand_rate < base_rate:
+                    elif (
+                        base_rate is not None
+                        and cand_rate is not None
+                        and cand_rate < base_rate
+                    ):
                         c_status = "REGRESSION"
                         regressed.append(f"{ev_key}:{cid}")
                     else:
@@ -1717,7 +1727,15 @@ def generate_markdown(benchmark: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(
         description="Aggregate benchmark results across Objective Grader and Blind Comparator without fabricating missing telemetry or guessing config roles."
     )

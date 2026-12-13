@@ -6,6 +6,7 @@
 // It only injects on session start or an explicit mode change, so ordinary turns
 // do not pay an extra token cost.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,17 +29,33 @@ function readState() {
 
 function writeState(mode) {
   fs.mkdirSync(PLUGIN_DATA, { recursive: true });
-  const tmp = STATE_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ mode, updatedAt: new Date().toISOString() }, null, 2));
-  fs.renameSync(tmp, STATE_PATH);
+  const tmp = `${STATE_PATH}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ mode, updatedAt: new Date().toISOString() }, null, 2));
+    fs.renameSync(tmp, STATE_PATH);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch (cleanupErr) {
+      if (cleanupErr && cleanupErr.code !== 'ENOENT') {
+        process.stderr.write(`[ponytail] cleanup tmp failed: ${cleanupErr.message}\n`);
+      }
+    }
+    throw err;
+  }
 }
 
 function currentMode() {
-  return readState() || normalizeMode(getDefaultMode()) || 'full';
+  return (
+    normalizeMode(process.env.PONYTAIL_MODE) ||
+    readState() ||
+    normalizeMode(getDefaultMode()) ||
+    'full'
+  );
 }
 
 function offText() {
-  return 'PONYTAIL MODE ACTIVE — level: off\n\nPonytail is OFF for this conversation. Do not apply Ponytail minimal-code rules. Mat priority rules, validation, security, accessibility and execution-gate still apply.';
+  return 'PONYTAIL MODE ACTIVE — level: off\n\nPonytail is OFF for this conversation. Do not apply Ponytail minimal-code rules. All priority rules, validation, security, accessibility and execution-gate still apply.';
 }
 
 function modeText(mode, changed) {

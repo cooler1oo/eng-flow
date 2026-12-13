@@ -6,24 +6,23 @@
 
 ## 1. `execution-gate`（第一层全局会话执行硬闸门）
 
-- **基本认知**：挂载在 `hooks.json` 中，执行入口为 `modules/execution-gate/scripts/agate.py`，核心规则引擎为 `modules/execution-gate/scripts/gate_core.py`（纯 Python 标准库，零外部依赖）。状态：`enabled-active`（`runtime-verified`）。
-- **通俗解释**：装在 AI 操作台上的“全自动安检门 + 出厂质检闸机”。工具还没执行前先安检，执行完登记台账，任务想结束时必须刷“测试通过 + 文档同步通过”两张通行证，缺一张就原地拦下。
+- **基本认知**：挂载在 `hooks.json` 中，执行入口为 `modules/execution-gate/scripts/agate.py`（薄宿主适配器，自动区分 `MODULE_ROOT` 与 `PLUGIN_ROOT` 防止 `GATE_HOME` 偏移，并提供 `dispatch_event()` 进程内隔离调度 `seam` 供大规模规则测试免子进程冷启动），核心规则引擎为 `modules/execution-gate/scripts/gate_core.py`（提供纯决策接口 `evaluate_pre`/`evaluate_post`/`evaluate_stop`）与 `modules/execution-gate/scripts/state_store.py`（跨进程文件锁 + 唯一临时文件原子读写，零外部依赖）。状态：`enabled-active`（`runtime-verified`）。
+- **通俗解释**：装在 AI 操作台上的“全自动安检门 + 出厂质检闸机”。工具还没执行前先安检，执行完登记台账，任务想结束时核对当前工作区内的代码/前端是否已完成验证以及项目质量闸是否完整。
 - **挂载生命周期事件**：
   - `SessionStart` → `agate.py session`：清理旧会话状态、定期清理过期日志、写入存活心跳。
-  - `PreToolUse(*)` → `agate.py pre`：对所有工具（含原生工具与 `agy-dart_fast` MCP 批量工具）统一安检，违规直接输出 `{"decision": "deny", "reason": "..."}`。
-  - `PostToolUse(*)` → `agate.py post`：解析工具输出和退出码（识别 `exit_code != 0`、`Command exited with code N`、`[FAIL]`），更新已调查文件、已修改文件、测试验证状态机与 2 次失败熔断计数。
-  - `Stop` → `agate.py stop`：任务结束前总检，不通过时 `gate_core.py` 以退出码 `2` 退出，`agate.py` 翻译为 `{"decision": "continue", "reason": "..."}`，强制阻断 Agent 结束。
+  - `PreToolUse(*)` → `agate.py pre`：对原生工具、`agy-dart_fast` 批量工具（含 `apply_edits.verify`）及 `call_mcp_tool` 关键写/执行通道统一安检，违规直接输出 `{"decision": "deny", "reason": "..."}`。
+  - `PostToolUse(*)` → `agate.py post`：解析工具输出、退出码与驼峰错误标记（`isError`/`failed`/`cancelled`、`exit_code != 0`、`Command exited with code N`、`[FAIL]`），原子更新已调查文件、已修改文件、测试验证状态机与 2 次失败熔断计数。
+  - `Stop` → `agate.py stop`：任务结束前总检，不通过时 `agate.py` 翻译为 `{"decision": "continue", "reason": "..."}`，强制阻断 Agent 结束；二次释放后自动清理已释放项避免重复刷日志。
 - **已验证核心拦截规则清单（源码位置：`gate_core.py` `DENY_REASON` 与 `cmd_stop`）**：
   1. **高危命令拦截（`R1`~`R7` / `R7-ENC`）**：禁止改写 Antigravity/WorkBuddy 安装目录、禁止强杀客户端进程、禁止清盘根/系统目录/家目录、禁止无法解码的 PowerShell 编码命令。
   2. **受保护路径拦截（`PROTECTED_PATH`）**：Windows 路径归一化后禁止写入系统目录或客户端安装树。
   3. **先查后改（`INV`）**：改已有代码前必须先读过或搜到过目标文件。
   4. **主分支保护（`PROTECT_MAIN`）**：当前处于 `main`/`master` 分支时禁止直接修改代码文件（纯文档改动豁免）。
-  5. **2 次连续失败熔断（`CIRCUIT_OPEN`）**：同一验证命令连续失败 2 次后禁止盲目继续改代码，强制停下检验底层前提（可通过 `agate.py reset-circuit` 重置）。
-  6. **技能发布门禁（`SKILL_RELEASE_GATE`）**：当检测到技能资产（`modules/*/skills/**`）存在新增、删除或字节级漂移、首次安装到空插件目录、复合命令/参数歧义或运行 `package_skill.py` 时，质量门禁未通过即 Fail-Closed 拦截；若单段 `install_plugin.py --install` 经 SHA-256 核验技能资产零漂移（纯非技能代码同步），则精准放行。
-  7. **改完必验状态机（`Stop` 拦截）**：改了代码必须跑真实测试（项目有测试集时仅跑 lint 不算通过）；改了前端代码（后缀为 `.html/.css/.jsx/.tsx/.vue` 等，或位于前端目录下的源码文件，排除 `.md` 等纯文档）需经浏览器验证。
-  8. **项目规则完整性检查（`Stop` 拦截）**：已签字仓库若删除了 `project-checks` 规则会被拦。
-  9. **【新增】第一层文档同步验收闸门（`DOCS_GOVERNANCE`，`Stop` 拦截）**：在配置了 `docs/harness/registry.json` 与 `scripts/docs_governance.py` 的仓库中，如果工作区存在未同步文档的工作流改动、失效链接、未归类文件或敏感信息泄露，`Stop` 钩子直接 `sys.exit(2)` 强拦截，不允许 Agent 正常结束任务（即使二次 Stop 释放了普通未验证提醒，文档同步门禁依然不可跳过）！
-- **限制与维护**：`agate.py` 对自身内部异常保持 `fail-open`（防止脚本损坏导致整个对话死锁），但对业务规则判定（尤其是 `DOCS_GOVERNANCE`、`R7-ENC`、`SKILL_RELEASE_GATE`）严格 `fail-closed`。修改后必须运行 `python scripts/install_plugin.py --install --verify` 同步到本机 `~/.gemini/config/plugins/eng-flow/`。
+  5. **2 次连续失败严格熔断（`CIRCUIT_OPEN`）**：同一验证命令连续失败 2 次后禁止盲目继续改代码，跑其他无关命令不会偷偷解锁；仅当原失败命令重新跑绿，或经确认后执行 `agate.py reset-circuit`（自动定位宿主 `plugin_data/eng-flow`）/`GATE_CIRCUIT_RESET=1` 才解除。
+  6. **技能发布门禁（`SKILL_RELEASE_GATE`）**：当检测到技能资产（`modules/*/skills/**`、`~/.gemini/config/skills/` 或 `eng-flow` 技能目录）存在新增、删除或字节级漂移、首次安装到空插件目录、参数歧义或运行 `package_skill.py` 时，质量门禁未通过即 Fail-Closed 拦截；修改其他无关插件的非技能配置不再误拦；若单段或 `cd <repo> &&` 引导的 `install_plugin.py --install` 经 SHA-256 核验技能资产零漂移（纯非技能代码同步），则精准放行。
+  7. **改完必验状态机（`Stop` 拦截，限定当前工作区）**：仅追踪当前工作区内的代码与前端变更（写到 `%TEMP%`、`.gemini/antigravity/brain/` 等工作区外路径不误拦）；改了代码必须跑真实测试（项目有测试集时仅跑 lint 不算通过）；改了前端代码（后缀为 `.html/.css/.jsx/.tsx/.vue` 等，或位于前端目录下的源码文件，排除 `.md` 等纯文档）需经浏览器验证。
+  8. **项目规则完整性检查（`Stop` 拦截）**：`GATE_HOME` 自动定位 `modules/execution-gate`，已签字仓库若删除了 `project-checks` 规则会被拦。
+- **职责边界与维护**：文档同步治理（`docs_governance.py`）已收口至本地 `pre-commit` 与 GitHub 云端 `docs-governance.yml` 双层门禁，不再挂载于 `Stop` 钩子，彻底消除 8s 超时倒挂与 WIP/handoff 误锁。`agate.py` 对自身内部异常保持 `fail-open`，对业务规则判定严格 `fail-closed`。修改后必须运行 `python scripts/install_plugin.py --install --verify` 同步到本机 `~/.gemini/config/plugins/eng-flow/`。
 
 ---
 
@@ -56,4 +55,4 @@
   6. `docs-governance`（`pre-commit`，**新增**）：调用 `python scripts/docs_governance.py --check-all --mode staged`，在提交前拦住未同步手册或损坏链接的改动。
   7. `commit-message`（`commit-msg`）：校验提交信息格式、正文与验证记录。
   8. `prepush-clean`（`pre-push`）：推送前确保工作区干净。
-- **注意**：本地 Git 钩子只是辅助防线；即便有人用 `--no-verify` 跳过它，仍会被**第一层 `execution-gate` Stop 钩子**和**第二层 GitHub 独立合并闸门**拦住。
+- **注意**：本地 `pre-commit` 与 GitHub 云端 `docs-governance.yml`（第二层独立合并闸门）共同保障文档同步；即便有人用 `--no-verify` 跳过本地提交钩子，仍会被云端合并闸门拦住。

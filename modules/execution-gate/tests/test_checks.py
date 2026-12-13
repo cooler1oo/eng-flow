@@ -13,8 +13,10 @@ import tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
+REPO_ROOT = KIT.parent.parent
+TOOLS_ROOT = REPO_ROOT / "tools"
 RUNNER = KIT / "checks" / "run.py"
-DOC_TEMPLATE = KIT / "checks" / "template" / "doc_checks"
+DOC_TEMPLATE = TOOLS_ROOT / "doc_checks"
 
 
 def run(
@@ -70,9 +72,7 @@ def test_generic_arch_template_no_kb_coupling() -> None:
     with tempfile.TemporaryDirectory() as td:
         p = Path(td)
         (p / "tools").mkdir()
-        shutil.copytree(
-            KIT / "checks" / "template" / "eng_checks", p / "tools" / "eng_checks"
-        )
+        shutil.copytree(TOOLS_ROOT / "eng_checks", p / "tools" / "eng_checks")
         shutil.copy2(
             KIT / "checks" / "template" / "layer_rules.toml", p / "layer_rules.toml"
         )
@@ -464,6 +464,71 @@ def test_git_hooks_and_eng_checks_decoupled_from_agent_state() -> None:
         assert "kb-last-green" not in (
             repo / "tools" / "eng_checks" / "git_rules.py"
         ).read_text(encoding="utf-8")
+
+
+def test_install_preserves_existing_configs_unless_force() -> None:
+    """--install 默认不覆写项目已有 .pre-commit-config.yaml 与 layer_rules.toml，传 --force 才覆写。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        repo = root / "custom-repo"
+        _init_git_repo(repo)
+        custom_pre = "# custom pre-commit\nrepos: []\n"
+        custom_layer = '# custom layer rules\ndirs = ["src"]\n'
+        (repo / ".pre-commit-config.yaml").write_text(custom_pre, encoding="utf-8")
+        (repo / "layer_rules.toml").write_text(custom_layer, encoding="utf-8")
+
+        adopted = root / "adopted.json"
+        env = dict(os.environ)
+        env["GATE_ADOPTED_FILE"] = str(adopted)
+
+        r_keep = run(["--install", "--target", str(repo)], env=env)
+        assert r_keep.returncode == 0, r_keep.stdout + r_keep.stderr
+        assert (repo / ".pre-commit-config.yaml").read_text(
+            encoding="utf-8"
+        ) == custom_pre
+        assert (repo / "layer_rules.toml").read_text(encoding="utf-8") == custom_layer
+        assert (repo / "tools" / "eng_checks" / "__init__.py").is_file()
+        assert (repo / "tools" / "doc_checks" / "__init__.py").is_file()
+
+        r_force = run(["--install", "--force", "--target", str(repo)], env=env)
+        assert r_force.returncode == 0, r_force.stdout + r_force.stderr
+        assert (repo / ".pre-commit-config.yaml").read_text(
+            encoding="utf-8"
+        ) != custom_pre
+        assert (repo / "layer_rules.toml").read_text(encoding="utf-8") != custom_layer
+
+
+def test_reuse_generic_runtime_marks_and_no_tablet_hardcoding() -> None:
+    """复用调研支持通用项目运行环境且保持 Termux 兼容，报错文案不再硬编码平板假设。"""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from tools.doc_checks import reuse
+
+    valid_doc = (
+        "# 技术方案\n\n"
+        "## 复用调研\n\n"
+        "| 组件 | 候选 | 星数 | 许可 | 结论 | 运行环境 | 理由 |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| 校验器 | encode/httpx | 12000 | BSD-3-Clause | 复用 | Linux / Python | 成熟异步 HTTP 客户端，免费开源满足需求 |\n"
+        "| 构建器 | docker/buildx | 3500 | Apache-2.0 | 复用 | Docker | 官方容器构建插件，免费免维护 |\n"
+        "| 历史工具 | termux/termux-api | 2400 | GPL-3.0 | 复用 | Termux | 仅内部使用不对外分发，满足兼容诉求 |\n"
+    )
+    assert (
+        reuse.audit_text(valid_doc, "docs/tech/2026-01-01-demo.md", mode="strict") == []
+    )
+
+    missing_rt_doc = (
+        "# 技术方案\n\n"
+        "## 复用调研\n\n"
+        "| 组件 | 候选 | 星数 | 许可 | 结论 | 运行环境 | 理由 |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| 校验器 | encode/httpx | 12000 | BSD-3-Clause | 复用 | - | 成熟异步 HTTP 客户端，免费开源满足需求 |\n"
+    )
+    violations = reuse.audit_text(
+        missing_rt_doc, "docs/tech/2026-01-01-demo.md", mode="strict"
+    )
+    assert violations
+    assert all("平板" not in v.message for v in violations)
 
 
 def main() -> int:

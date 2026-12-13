@@ -1,6 +1,6 @@
 # 组件百科：MCP Servers、Rules 与已启用插件（15 个）
 
-> 本页介绍支撑整个 Harness 运行的三大基础设施：**MCP Servers（外部工具连接）**、**Rules（软规范规则）** 和 **Plugins（已启用插件包）**。所有信息均来自你本机 `~/.gemini/config/` 与本仓库的脱敏实查。
+> 本页介绍支撑整个 Harness 运行的三大基础设施：**MCP Servers（外部工具连接）**、**Rules（软规范规则）** 和 **Plugins（已启用插件包）**。所有信息均来自你本机 `~/.gemini/config/` 与本仓库的脱敏实查；其中 27 条本机私有叠加层外部条目已在 `docs/harness/registry.json` 中从强校验 `components` 移至独立的 `external_overlay_reference` 参考字段，仅本仓库真实资产纳入强校验。
 
 ---
 
@@ -17,7 +17,7 @@
 
 ---
 
-## 二、活跃规则文件（Rules，4 份）
+## 二、活跃规则文件（Rules，5 份）
 
 规则按 Antigravity 优先级加载：**工作区级（最高） > 全局插件级**，同一轮对话自动去重注入：
 
@@ -29,6 +29,8 @@
    - 确保所有思考、步骤摘要与输出面向中文使用者，同时不强行翻译技术标识符。
 4. **用户长期偏好规则（`user-preferences-AGENTS.md`）**：`~/.gemini/config/plugins/user-preferences/rules/AGENTS.md`
    - 面向非专业开发者用通俗语言解释术语、客观不敷衍；明确“自主执行 vs 必须拍板”的边界（如合并代码、改权限、删数据、花钱、涉密钥必问用户）。
+5. **Eng Flow 全局工作流入口规则（`eng-flow-AGENTS.md`）**：`rules/AGENTS.md`（同步至 `~/.gemini/config/plugins/eng-flow/rules/AGENTS.md`）
+   - 作为插件级全局常驻规则在所有项目自动生效：遇到多步开发、新功能、跨文件重构、复杂排错或技能工程任务时，自动引导先读取 `eng-flow` 并声明 `S/M/L` 档位；同时统一声明插件资产根路径约定（默认 `~/.gemini/config/plugins/eng-flow`，可用 `ENG_FLOW_PLUGIN_ROOT` 覆盖），纯问答、单行小改或显式单技能调用时直接处理不强行套壳。
 
 ---
 

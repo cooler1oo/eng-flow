@@ -16,12 +16,12 @@ Apply the `no-prose` principle to every lesson: encode mechanically enforceable 
 2. **Identify improvement candidates across 6 categories**:
    - **Automated checks (highest priority)**: missing or unwired lints, type checks, property tests (`harden-tests`), or filesystem checks that would have caught observed errors.
    - **Coding standards**: convert mechanical violations (syntax patterns, banned APIs, import shapes, file locations) into deterministic checks; reserve `CODING_STANDARDS.md` strictly for irreducible judgment calls.
-   - **Prose bloat & no-ops (`no-prose`)**: flag stale, duplicated, or no-op rules in `AGENTS.md`, `AGENTS.md` (or existing `AGENTS.md`), or docs and recommend `/no-prose` to prune them.
+   - **Prose bloat & no-ops (`no-prose`)**: flag stale, duplicated, or no-op rules in `AGENTS.md`, `GEMINI.md`, or docs and recommend `/no-prose` to prune them.
    - **Reusable multi-step workflows**: route genuinely recurring multi-step agent procedures to `skill-engineering` instead of bloating root docs.
    - **Navigation & architecture seams**: add concise navigation pointers if search turns were wasted; queue `improve-codebase-architecture` for the next milestone if shallow modules caused recurring bugs.
    - **Tool economy & observability**: eliminate redundant tool calls or add missing read-only status/log commands.
 3. **Present prioritized proposals**: Order findings by severity and leverage (structural/automated fixes first, prose changes last) and wait for user approval before modifying repo guardrails.
-4. **Conditional prose edit**: Only if the user approves editing surviving prose (`AGENTS.md`, `AGENTS.md` (or existing `AGENTS.md`), `CODING_STANDARDS.md`), load `writing-for-agents` before making the edit.
+4. **Conditional prose edit**: Only if the user approves editing surviving prose (`AGENTS.md`, `GEMINI.md`, `CODING_STANDARDS.md`), load `writing-for-agents` before making the edit.
 
 ## Reference
 

@@ -5,16 +5,15 @@
 - prd：需求设计，调研对象是现成产品与竞品（星数许可可写 `-`）
 - specs：信息架构，调研对象是同类产品的组织方式
 
-**本项目前提：个人非商用、单机自托管。** 因此校验重点不是「许可能不能商用」，
-而是「能不能在目标环境跑起来」与「会不会产生持续付费」。
-商用许可（GPL/AGPL/BUSL）在自用场景不触发义务，只要求写清即可，不做拦截。
+**通用原则：关注目标运行环境可行性、许可合规透明与费用可预期。**
+强传染或源码可得许可（GPL/AGPL/BUSL）不直接一刀切拦截，但要求在理由中写清合规与使用边界。
 
 可机器判断的：
 - 章节存在、表格列数正确
 - 结论在枚举内
 - 任何结论都必须给理由，且理由不能是敷衍词
 - strict 模式：候选名须 `owner/repo`、星数为数字、许可在白名单
-- strict 模式：**复用项必须写明运行环境**（Termux/proot/Docker/二进制）
+- strict 模式：**复用项必须写明运行环境**（如 Python/Node.js/Docker/Linux/原生二进制等）
 - strict 模式：**复用项必须写明是否有付费依赖**
 
 不可机器判断、留给人工：
@@ -42,19 +41,30 @@ COLUMNS = ("组件", "候选", "星数", "许可", "结论", "运行环境", "�
 LEGACY_COLUMNS_6 = ("组件", "候选", "星数", "许可", "结论", "理由")
 CONCLUSIONS = {"复用", "参考", "不采用", "自写"}
 
-# 运行环境标记：必须能看出它靠什么跑、是否需要编译
+# 运行环境标记：必须能看出它依赖的平台、运行时或交付方式（保留历史 Termux/proot/ARM 兼容）
 RUNTIME_MARKS = (
-    "Termux",
-    "proot",
-    "Docker",
-    "静态二进制",
+    "Python",
     "纯Python",
     "纯 Python",
+    "Node.js",
+    "Docker",
+    "容器",
+    "Kubernetes",
+    "Linux",
+    "Windows",
+    "macOS",
+    "JVM",
+    "原生二进制",
+    "静态二进制",
+    "Web",
+    "浏览器",
+    "SaaS",
+    "云托管",
     "需编译",
+    "Termux",
+    "proot",
     "aarch64",
     "ARM",
-    "浏览器",
-    "云托管",
     "不支持",
 )
 FREE_MARKS = ("免费", "免费额度", "无付费", "自托管免费", "开源免费", "Ollama")
@@ -394,21 +404,33 @@ def _check_row(row: ReuseRow, path: str, mode: str) -> list[Violation]:
                 Violation(path, ln, "复用调研", f"许可「{lic}」不在已知白名单内")
             )
         elif has_copyleft or has_source_available:
-            # 个人非商用场景：GPL/AGPL/BUSL 都不触发对外义务，不构成拦截。
-            # 但仍要求写一句「为什么不影响」，避免有人照抄却真去开公司。
+            # 强传染或源码可得许可不直接拦截，但必须说明使用边界与合规影响。
             restrict = (parts & COPYLEFT) | (parts & SOURCE_AVAILABLE)
-            if not any(k in row.reason for k in ("自用", "不商用", "不分发", "不对外")):
+            if not any(
+                k in row.reason
+                for k in (
+                    "自用",
+                    "不商用",
+                    "不分发",
+                    "不对外",
+                    "内部使用",
+                    "合规",
+                    "商用授权",
+                    "隔离部署",
+                    "开源分发",
+                )
+            ):
                 out.append(
                     Violation(
                         path,
                         ln,
                         "复用调研",
                         f"选用了 {'/'.join(sorted(restrict))}，理由里须说明"
-                        "「个人自用不触发其义务」",
+                        "使用边界与合规影响（如内部使用/不分发/已购商用授权等）",
                     )
                 )
 
-    # ── 运行环境：本项目最常被否决的原因，必须写 ──
+    # ── 运行环境：确认候选方案可在目标环境落地运行 ──
     if row.conclusion == "复用":
         rt = row.runtime.strip()
         if not rt or rt in LITE_PLACEHOLDER:
@@ -417,8 +439,8 @@ def _check_row(row: ReuseRow, path: str, mode: str) -> list[Violation]:
                     path,
                     ln,
                     "复用调研",
-                    "复用项必须填运行环境（Termux/proot/Docker/静态二进制等），"
-                    "否则无法判断能否在平板上跑",
+                    "复用项必须填运行环境（如 Python/Node.js/Docker/Linux/原生二进制等），"
+                    "以确认可在目标环境运行",
                 )
             )
         elif not any(m in rt for m in RUNTIME_MARKS):
@@ -428,7 +450,7 @@ def _check_row(row: ReuseRow, path: str, mode: str) -> list[Violation]:
                     ln,
                     "复用调研",
                     f"运行环境「{rt}」看不出运行方式，须含 "
-                    f"{'/'.join(RUNTIME_MARKS[:5])} 之一",
+                    "Python/Node.js/Docker/Linux/静态二进制 等有效环境标记",
                 )
             )
 

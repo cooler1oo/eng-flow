@@ -15,7 +15,7 @@ Encode every repeatable rule in structure (lint, type, typed API, runtime check,
 
 ## 1. Inventory and Classify
 
-List every unstructured agent-facing file in scope (`AGENTS.md`, `AGENTS.md` (or existing `AGENTS.md`), rules, docs). Record each file's byte size and total bytes before edits. Classify each individual claim into:
+List every unstructured agent-facing file in scope (`AGENTS.md`, `GEMINI.md`, rules, docs). Record each file's byte size and total bytes before edits. Classify each individual claim into:
 
 - **Restates code or types**: delete.
 - **Mechanically enforceable**: convert into a check, then delete.
@@ -26,7 +26,7 @@ List every unstructured agent-facing file in scope (`AGENTS.md`, `AGENTS.md` (or
 1. Delete claims that restate code, types, package scripts, or rules an existing linter/compiler already enforces.
 2. Convert remaining mechanically enforceable claims into types, typed APIs, lints whose error messages name the replacement, or tests.
 3. **Verification gate**: Run each new check against a real or synthetic violation to prove it fails loud, then delete the replaced prose. Never delete an operational, runtime, or security guardrail until real enforcing code exists and passes verification.
-4. Shrink always-on root files (`AGENTS.md`, `AGENTS.md` (or existing `AGENTS.md`)) to concise unencodable guardrails; move task-specific judgment calls to on-demand skills or path-scoped rules.
+4. Shrink always-on root files (`AGENTS.md`, `GEMINI.md`) to concise unencodable guardrails; move task-specific judgment calls to on-demand skills or path-scoped rules.
 
 If zero substantial prose survives Step 2, skip to Step 4 (post-edit verification and report).
 

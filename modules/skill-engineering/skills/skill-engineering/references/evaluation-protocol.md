@@ -6,7 +6,7 @@
 2. **Author != Auditor**: `skill-creator` drafts and edits; `skill-optimizer` reviews, runs evals, and diagnoses gaps.
 3. **Experiment A != Experiment B**:
    - **Experiment A (Forced Activation)**: Explicitly loads the skill and compares baseline vs with-skill task performance.
-   - **Experiment B (Natural Triggering)**: Gives fresh subagents raw user prompts without naming the skill and checks via `conversations:read` whether `lookup_skills` fired appropriately.
+   - **Experiment B (Natural Triggering)**: Gives fresh subagents raw user prompts without naming the skill and inspects their transcripts via `read_file` to verify whether the target skill was loaded appropriately.
 
 ## Fair Comparison Controls
 

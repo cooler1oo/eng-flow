@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check external skill dependencies declared in 00-EXTERNAL-DEPENDENCIES.json.
+"""Check external skill dependencies declared in contracts/external-dependencies.json.
 
 Produces deterministic per-dependency status:
   - AVAILABLE
@@ -93,12 +93,20 @@ def _load_installed_from_dir(skills_dir: Path) -> set[str]:
     return names
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(
         description="Verify external skill dependencies before deployment or feature execution."
     )
     parser.add_argument(
-        "manifest", type=Path, help="Path to 00-EXTERNAL-DEPENDENCIES.json"
+        "manifest", type=Path, help="Path to contracts/external-dependencies.json"
     )
     parser.add_argument(
         "--installed",

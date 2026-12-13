@@ -3,24 +3,35 @@
 Skill Packager - Creates a distributable .skill file of a skill folder
 
 Usage:
-    python utils/package_skill.py <path/to/skill-folder> [output-directory]
+    python modules/skill-engineering/scripts/package_skill.py <path/to/skill-folder> [output-directory]
 
 Example:
-    python utils/package_skill.py skills/public/my-skill
-    python utils/package_skill.py skills/public/my-skill ./dist
+    python modules/skill-engineering/scripts/package_skill.py modules/workflow-core/skills/eng-flow
+    python modules/skill-engineering/scripts/package_skill.py modules/workflow-core/skills/eng-flow ./dist
 """
 
 import fnmatch
+import importlib.util
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
-# Import the validator shipped beside this script. This works both when invoked
-# as a file and when imported as a module, without requiring a `scripts` package.
-try:
-    from .validate_skill import validate_skill_dir
-except ImportError:  # direct execution: python3 scripts/package_skill.py ...
-    from validate_skill import validate_skill_dir
+
+def _load_validate_skill_dir() -> Any:
+    """Load validate_skill_dir from sibling validate_skill.py regardless of CWD/sys.path."""
+    validator_path = Path(__file__).resolve().parent / "validate_skill.py"
+    spec = importlib.util.spec_from_file_location(
+        "_eng_flow_validate_skill", validator_path
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load sibling validator: {validator_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.validate_skill_dir
+
+
+validate_skill_dir = _load_validate_skill_dir()
 
 # Patterns to exclude when packaging skills.
 EXCLUDE_DIRS = {"__pycache__", "node_modules"}
@@ -136,11 +147,15 @@ def main():
     _configure_stdio()
     if len(sys.argv) < 2:
         print(
-            "Usage: python utils/package_skill.py <path/to/skill-folder> [output-directory]"
+            "Usage: python modules/skill-engineering/scripts/package_skill.py <path/to/skill-folder> [output-directory]"
         )
         print("\nExample:")
-        print("  python utils/package_skill.py skills/public/my-skill")
-        print("  python utils/package_skill.py skills/public/my-skill ./dist")
+        print(
+            "  python modules/skill-engineering/scripts/package_skill.py modules/workflow-core/skills/eng-flow"
+        )
+        print(
+            "  python modules/skill-engineering/scripts/package_skill.py modules/workflow-core/skills/eng-flow ./dist"
+        )
         sys.exit(1)
 
     skill_path = sys.argv[1]

@@ -6,7 +6,7 @@ description: "Synthesize the current conversation and codebase context into a st
 
 Synthesize the current conversation and codebase understanding into a structured specification. Do NOT interview the user.
 
-Follow the unified tracker resolution policy (`eng-flow/references/TRACKER-ROUTING.md`): (1) use the repository's explicitly configured issue tracker and triage labels if provided; (2) otherwise use a tracker explicitly specified by the user for this task (or reuse the existing tracker if continuing from a Wayfinder map); (3) otherwise default to `local-markdown` at `.scratch/<feature-slug>/spec.md`. Do NOT auto-switch to GitHub MCP merely because the tool is available or the repo is hosted on GitHub. If the selected remote tracker is temporarily unavailable, block and report instead of silently switching backends.
+Follow the unified tracker resolution policy (`~/.gemini/config/plugins/eng-flow/modules/workflow-core/skills/eng-flow/references/TRACKER-ROUTING.md`): (1) use the repository's explicitly configured issue tracker and triage labels if provided; (2) otherwise use a tracker explicitly specified by the user for this task (or reuse the existing tracker if continuing from a Wayfinder map); (3) otherwise default to `local-markdown` at `.scratch/<feature-slug>/spec.md`. Do NOT auto-switch to GitHub MCP merely because the tool is available or the repo is hosted on GitHub. If the selected remote tracker is temporarily unavailable, block and report instead of silently switching backends.
 
 ## Process
 

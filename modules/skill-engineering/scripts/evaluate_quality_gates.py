@@ -2,7 +2,7 @@
 """Machine-executable Release Quality Gates evaluator (Fail-Closed).
 
 Single policy source of truth:
-  06-skill-engineering/skill-engineering/references/quality-gates.md
+  modules/skill-engineering/skills/skill-engineering/references/quality-gates.md
 
 Evaluates:
   1. Static Review score >= 85/100 (within [0, 100]) and validator critical_errors == 0
@@ -863,7 +863,14 @@ def evaluate_gates(
         fn = _nonneg_int(trigger_dict.get("fn"))
         tn = _nonneg_int(trigger_dict.get("tn"))
         fp = _nonneg_int(trigger_dict.get("fp"))
-        if any(v is None for v in (tp, fn, tn, fp)) or (tp + fn) == 0 or (tn + fp) == 0:
+        if (
+            tp is None
+            or fn is None
+            or tn is None
+            or fp is None
+            or (tp + fn) == 0
+            or (tn + fp) == 0
+        ):
             gates["natural_trigger"] = {
                 "status": "BLOCKED",
                 "reason": "Invalid or zero-sample natural-trigger counts (require integer tp, fn, tn, fp with tp+fn>0 and tn+fp>0)",
@@ -965,7 +972,15 @@ def evaluate_gates(
     }
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(
         description="Evaluate Release Quality Gates from Review, Benchmark, and Natural-Trigger JSON artifacts."
     )

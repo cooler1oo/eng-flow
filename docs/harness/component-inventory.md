@@ -110,5 +110,5 @@
 | Rule | `workspace-AGENTS.md` + 3 份插件 `AGENTS.md` | `AGENTS.md` & `~/.gemini/config/plugins/*/rules/AGENTS.md` | `enabled-active` | `runtime-verified` | [查看](components/mcp-rules-and-plugins.md) |
 | MCP | `agy-dart_fast` / `agy-dart_context` / `github` / `serena` / `markitdown` | `agy-dart` 插件 & `~/.gemini/config/mcp_config.json` | `enabled-active` / `enabled-lazy` | `runtime-verified` / `static-verified` | [查看](components/mcp-rules-and-plugins.md) |
 | Script | 24 个可执行脚本（`scripts/` 4 + `tools/` 6 + `modules/*/scripts` 14） | 见 [registry.json](registry.json) 与专题百科 | `enabled-active` | `runtime-verified` / `static-verified` | [查看](components/scripts-contracts-and-ci.md) |
-| Contract | 4 份专家清单 (`contracts/checklists/`) + 12 个 JSON Schema (`contracts/schemas/`) | `contracts/` | `enabled-active` | `static-verified` | [查看](components/scripts-contracts-and-ci.md) |
+| Contract | 4 份专家清单 (`contracts/checklists/`) + 12 个 JSON Schema (`contracts/schemas/`) + `contracts/external-dependencies.json`（46 技能基线） | `contracts/` | `enabled-active` | `static-verified` | [查看](components/scripts-contracts-and-ci.md) |
 | CI | `pr-fast.yml` / `main-full.yml` / `docs-governance.yml` | `.github/workflows/` | `enabled-active` | `runtime-verified` | [查看](components/scripts-contracts-and-ci.md) |

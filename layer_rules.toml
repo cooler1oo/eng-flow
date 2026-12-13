@@ -9,10 +9,15 @@ dirs = ["."]
 # 示例：write_sql_allowed_prefixes = ["backend/store/", "frontend/src/data/"]
 write_sql_allowed_prefixes = []
 
-# 分层依赖禁止规则（单向契约边界：scripts -> workflows -> modules -> contracts）
+# 分层依赖禁止规则（隔离与单向边界：contracts/tools 为底层基础层；modules 不反向依赖 workflows/scripts；workflows 为独立编排层，仅通过子进程/工作流原语调度，不直接 import modules/scripts）
 [[import_deny]]
 path_prefix = "contracts/"
 layer = "共享契约层"
+modules = ["modules", "workflows", "scripts"]
+
+[[import_deny]]
+path_prefix = "tools/"
+layer = "项目检查工具层"
 modules = ["modules", "workflows", "scripts"]
 
 [[import_deny]]
