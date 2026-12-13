@@ -1,6 +1,6 @@
 # 组件百科：实用工具、Ponytail 与项目质量闸（13 个）
 
-> **涵盖模块**：`modules/utilities/skills/`（8 个） + `modules/ponytail/skills/`（4 个） + `modules/execution-gate/skills/`（1 个）  
+> **涵盖模块**：`modules/utilities/skills/`（8 个） + `modules/ponytail/skills/`（4 个） + `modules/execution-gate/skills/`（1 个，`project-checks` 路径已对齐内化后的 `eng-flow` 插件目录）  
 > **整体职责**：提供日常辅助工具（调研、教学、分诊、答疑）、防过度工程的精简代码约束层（Ponytail）以及项目级 Git 质量闸安装入口（`project-checks`）。
 
 ---
@@ -79,6 +79,6 @@
 ### 13. `project-checks`
 - **基本认知**：项目级本地 Git 质量闸安装与巡检技能（`modules/execution-gate/skills/project-checks/SKILL.md`，底层执行脚本：`modules/execution-gate/checks/run.py`）。状态：`enabled-active`（**仅在用户明确要求时触发**）。
 - **通俗解释**：给某个代码仓库装上一套“本地提交安检系统”——每次 `git commit` 和 `git push` 时自动查代码格式、架构分层有没有越界、提交信息规不规范、设计文档有没有写复用调研。
-- **专业原理**：把 `modules/execution-gate/checks/template/` 中的检查模板安装到目标仓库（生成 `.pre-commit-config.yaml`、`layer_rules.toml`、`tools/eng_checks/`、`tools/doc_checks/`），并记录签字状态到 `adopted.json`；安装后，`execution-gate` 的 `Stop` 钩子也会监督这些规则没有被删缺。
+- **专业原理**：将根目录单一事实源 `tools/eng_checks/`、`tools/doc_checks/` 与 `modules/execution-gate/checks/template/` 中的配置模板（`.pre-commit-config.yaml`、`layer_rules.toml`）安装到目标仓库（默认保护目标仓库已有配置不覆盖，传 `--force` 才强制覆写），并记录签字状态到 `adopted.json`；安装后，`execution-gate` 的 `Stop` 钩子也会监督这些规则没有被删缺。
 - **使用方式**：明确说“给这个项目装 checks / 跑架构边界 / 跑文档复用调研”。平时不会因为项目里有 Git 或 Python 就擅自触发。
 - **真实示例**（已验证）：本仓库 `cooler1oo/automatic-work` 已通过 `python modules/execution-gate/checks/run.py --install` 完成签字接入。

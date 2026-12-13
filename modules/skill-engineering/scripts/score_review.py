@@ -48,7 +48,15 @@ def compute_judge(rubric: dict, judge_scores: dict) -> dict:
     }
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     if len(sys.argv) < 3:
         print(
             "Usage: python3 score_review.py <validation.json> <judge_eval.json> "

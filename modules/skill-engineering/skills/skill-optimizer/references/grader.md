@@ -223,7 +223,7 @@ Write a JSON file with this structure:
 - **No partial credit**: Each expectation is pass or fail, not partial
 ## Structured Criteria Contract (Canonical v2)
 
-When the eval defines structured `criteria` (each with stable `id`, `description`, finite `weight > 0`, `core`, and `critical` per `references/schemas/evals.schema.json`), the Grader MUST output `criterion_results` conforming to `references/schemas/grading.schema.json`:
+When the eval defines structured `criteria` (each with stable `id`, `description`, finite `weight > 0`, `core`, and `critical` per `~/.gemini/config/plugins/eng-flow/contracts/schemas/evals.schema.json`), the Grader MUST output `criterion_results` conforming to `~/.gemini/config/plugins/eng-flow/contracts/schemas/grading.schema.json`:
 
 ```json
 {

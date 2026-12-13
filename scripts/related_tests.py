@@ -63,6 +63,99 @@ RUN_ALL_PREFIXES = (
     "scripts/related_tests.py",
     "modules/execution-gate/",
 )
+# Monorepo 非 Python 资产 / 动态加载 / 子进程调用路径到对应测试集的精准映射
+PATH_TEST_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "contracts/",
+        (
+            "tests/test_eng_flow_contracts.py",
+            "tests/test_ops_and_installer.py",
+            "tests/test_workflows.py",
+        ),
+    ),
+    (
+        "rules/",
+        (
+            "tests/test_ops_and_installer.py",
+            "tests/test_docs_governance.py",
+        ),
+    ),
+    (
+        "layer_rules.toml",
+        (
+            "tests/test_ops_and_installer.py",
+            "modules/execution-gate/tests/test_checks.py",
+        ),
+    ),
+    (
+        "tools/eng_checks/",
+        (
+            "tests/test_ops_and_installer.py",
+            "modules/execution-gate/tests/test_checks.py",
+            "modules/execution-gate/tests/test_cross_lang_arch_and_tools.py",
+            "modules/execution-gate/tests/test_ts_guard.py",
+            "modules/execution-gate/tests/test_e2e_multilang.py",
+        ),
+    ),
+    (
+        "tools/doc_checks/",
+        ("modules/execution-gate/tests/test_checks.py",),
+    ),
+    (
+        "workflows/",
+        (
+            "tests/test_workflows.py",
+            "tests/test_eng_flow_contracts.py",
+        ),
+    ),
+    (
+        "modules/skill-engineering/",
+        (
+            "tests/test_eng_flow_contracts.py",
+            "tests/test_workflows.py",
+        ),
+    ),
+    (
+        "modules/ponytail/",
+        (
+            "tests/test_ponytail_hook.py",
+            "tests/test_eng_flow_contracts.py",
+            "tests/test_ops_and_installer.py",
+        ),
+    ),
+    (
+        "modules/workflow-core/",
+        ("tests/test_eng_flow_contracts.py",),
+    ),
+    (
+        "modules/build-and-verify/",
+        ("tests/test_eng_flow_contracts.py",),
+    ),
+    (
+        "modules/retro-and-high-ambition/",
+        ("tests/test_eng_flow_contracts.py",),
+    ),
+    (
+        "modules/utilities/",
+        ("tests/test_eng_flow_contracts.py",),
+    ),
+    (
+        "scripts/docs_governance.py",
+        ("tests/test_docs_governance.py",),
+    ),
+    (
+        "scripts/install_plugin.py",
+        ("tests/test_ops_and_installer.py",),
+    ),
+    (
+        "scripts/check_upstream.py",
+        ("tests/test_ops_and_installer.py",),
+    ),
+    (
+        "docs/harness/",
+        ("tests/test_docs_governance.py",),
+    ),
+)
 SLOW_MARK = "slow"
 
 
@@ -99,6 +192,89 @@ def module_name(p: Path) -> str | None:
         parts.insert(0, d.name)
         d = d.parent
     return ".".join(parts) or None
+
+
+def module_names(p: Path) -> set[str]:
+    """返回文件对应的全部可导入模块名（兼容带 __init__.py 包与无 __init__.py 命名空间目录）。"""
+    names: set[str] = set()
+    pkg_mod = module_name(p)
+    if pkg_mod:
+        names.add(pkg_mod)
+    try:
+        rel = p.relative_to(ROOT).with_suffix("")
+    except ValueError:
+        return names
+    parts = list(rel.parts)
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    if parts and all(part.isidentifier() for part in parts):
+        names.add(".".join(parts))
+    return names
+
+
+def _matches_prefix(changed_posix: str, pattern: str) -> bool:
+    if pattern.endswith("/"):
+        return changed_posix.startswith(pattern)
+    return changed_posix == pattern or changed_posix.startswith(pattern + "/")
+
+
+def select_tests(
+    changed: list[str], files: list[Path] | None = None
+) -> tuple[list[str], str]:
+    """根据变更文件路径列表（POSIX 相对路径）计算需要执行的快测试集合。"""
+    normalized_changed = [f.replace("\\", "/") for f in changed if f]
+    all_files = list(py_files()) if files is None else list(files)
+    tests = [p for p in all_files if is_test(p)]
+    sources = {p: module_names(p) for p in all_files if not is_test(p)}
+    by_path = {p.relative_to(ROOT).as_posix(): p for p in all_files}
+    fast_tests = {p.relative_to(ROOT).as_posix(): p for p in tests if not only_slow(p)}
+
+    run_all = [
+        f
+        for f in normalized_changed
+        if Path(f).name in RUN_ALL_FILES
+        or f.startswith(RUN_ALL_PREFIXES)
+        or Path(f).name.startswith("requirements")
+    ]
+    if run_all:
+        return sorted(fast_tests), "run_all"
+
+    # 1) 源码改动 → 受影响的模块（顺着 import 往上找，直到不再扩大）
+    affected: set[str] = set()
+    for f in normalized_changed:
+        path = by_path.get(f)
+        if path is not None and path in sources:
+            affected.update(sources[path])
+
+    graph: dict[str, set[str]] = {}
+    for p, mod_set in sources.items():
+        deps = imports_of(p, module_name(p))
+        for m in mod_set:
+            graph.setdefault(m, set()).update(deps)
+
+    grew = True
+    while grew:
+        grew = False
+        for m, deps in graph.items():
+            if m not in affected and deps & affected:
+                affected.add(m)
+                grew = True
+
+    selected: set[str] = set()
+    changed_set = set(normalized_changed)
+    for rel, t in fast_tests.items():
+        if rel in changed_set or imports_of(t, module_name(t)) & affected:
+            selected.add(rel)
+
+    # 2) Monorepo 精准路径映射（覆盖非 Python 资产、子进程调用与动态加载）
+    for f in normalized_changed:
+        for pattern, mapped_tests in PATH_TEST_MAP:
+            if _matches_prefix(f, pattern):
+                for mapped in mapped_tests:
+                    if mapped in fast_tests:
+                        selected.add(mapped)
+
+    return sorted(selected), "related"
 
 
 def imports_of(p: Path, mod: str | None) -> set[str]:
@@ -158,41 +334,9 @@ def main() -> int:
 
     files = list(py_files())
     tests = [p for p in files if is_test(p)]
-    sources = {p: module_name(p) for p in files if not is_test(p)}
-    by_path = {p.relative_to(ROOT).as_posix(): p for p in files}
-
-    run_all = [
-        f
-        for f in changed
-        if Path(f).name in RUN_ALL_FILES
-        or f.startswith(RUN_ALL_PREFIXES)
-        or Path(f).name.startswith("requirements")
-    ]
-    if run_all:
-        print("改到依赖、配置或公共入口，跑全部快测试：", *run_all, sep="\n  ")
-        targets = [p.relative_to(ROOT).as_posix() for p in tests if not only_slow(p)]
-    else:
-        # 源码改动 → 受影响的模块（顺着 import 往上找，直到不再扩大）
-        affected = {
-            sources[by_path[f]]
-            for f in changed
-            if f in by_path and by_path[f] in sources and sources[by_path[f]]
-        }
-        graph = {m: imports_of(p, m) for p, m in sources.items() if m}
-        grew = True
-        while grew:
-            grew = False
-            for m, deps in graph.items():
-                if m not in affected and deps & affected:
-                    affected.add(m)
-                    grew = True
-        selected = set()
-        for t in tests:
-            rel = t.relative_to(ROOT).as_posix()
-            if rel in changed or imports_of(t, module_name(t)) & affected:
-                if not only_slow(t):
-                    selected.add(rel)
-        targets = sorted(selected)
+    targets, mode = select_tests(changed, files=files)
+    if mode == "run_all":
+        print("改到依赖、配置或公共入口，跑全部快测试。")
 
     total = sum(1 for p in tests if not only_slow(p))
     if not targets:

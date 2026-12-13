@@ -35,6 +35,13 @@ def test_layer_rules_enforce_unidirectional_boundaries_and_repo_passes() -> None
         "contracts/helper.py", "import scripts.install_plugin\n", rules
     )
 
+    # tools/ must not import modules, workflows, or scripts
+    assert arch.check_file("tools/demo.py", "import modules.foo\n", rules)
+    assert arch.check_file(
+        "tools/demo.py", "from workflows import code_review_workflow\n", rules
+    )
+    assert arch.check_file("tools/demo.py", "import scripts.install_plugin\n", rules)
+
     # modules/ must not import workflows or scripts
     assert arch.check_file(
         "modules/demo/x.py", "import workflows.skill_eval_workflow\n", rules
@@ -86,8 +93,17 @@ def test_install_plugin_sync_verify_and_drift_detection(tmp_path: Path) -> None:
     assert payload["verify"]["status"] == "OK"
     assert (target / "plugin.json").is_file()
     assert (target / "hooks.json").is_file()
+    assert (target / "rules/AGENTS.md").is_file()
+    assert (target / "tools/eng_checks/__init__.py").is_file()
+    assert (target / "tools/doc_checks/__init__.py").is_file()
     assert (target / "contracts/schemas/benchmark.schema.json").is_file()
     assert (target / "workflows/code_review_workflow.py").is_file()
+    # Nested legacy manifests, duplicated template code, and execution-gate tests must NOT pollute installed plugin root
+    assert not (target / "modules/execution-gate/hooks.json").exists()
+    assert not (target / "modules/execution-gate/plugin.json").exists()
+    assert not (target / "modules/execution-gate/tests").exists()
+    assert not (target / "modules/execution-gate/checks/template/eng_checks").exists()
+    assert not (target / "modules/execution-gate/checks/template/doc_checks").exists()
 
     # Runtime junk directories must NOT be synced or flagged by verify
     runtime_data = target / "modules/execution-gate/data/session-state.json"

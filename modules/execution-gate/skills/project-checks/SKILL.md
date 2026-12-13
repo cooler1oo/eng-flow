@@ -31,19 +31,19 @@ description: "项目级质量闸。仅当用户明确要求“给这个项目装
 
 ```powershell
 # 只查，不改项目
-python "$env:USERPROFILE\.gemini\config\plugins\execution-gate\checks\run.py" --status --target .
+python "$env:USERPROFILE\.gemini\config\plugins\eng-flow\modules\execution-gate\checks\run.py" --status --target .
 
 # 已确认项目结构、并改好 layer_rules.toml 后，才装
-python "$env:USERPROFILE\.gemini\config\plugins\execution-gate\checks\run.py" --install --target .
+python "$env:USERPROFILE\.gemini\config\plugins\eng-flow\modules\execution-gate\checks\run.py" --install --target .
 
 # 跨语言架构边界
-python "$env:USERPROFILE\.gemini\config\plugins\execution-gate\checks\run.py" --mode arch --target .
+python "$env:USERPROFILE\.gemini\config\plugins\eng-flow\modules\execution-gate\checks\run.py" --mode arch --target .
 
 # TS/JS 零依赖双轨通用守卫
-python "$env:USERPROFILE\.gemini\config\plugins\execution-gate\checks\run.py" --mode guard --target .
+python "$env:USERPROFILE\.gemini\config\plugins\eng-flow\modules\execution-gate\checks\run.py" --mode guard --target .
 
 # 交付前全量检查（含自适应本地 tsc / Biome / ESLint）
-python "$env:USERPROFILE\.gemini\config\plugins\execution-gate\checks\run.py" --mode all --target .
+python "$env:USERPROFILE\.gemini\config\plugins\eng-flow\modules\execution-gate\checks\run.py" --mode all --target .
 ```
 
 ## 和闸门的关系

@@ -28,16 +28,16 @@ SKILL_ENG_SCRIPTS = REPO_ROOT / "modules/skill-engineering/scripts"
 if str(SKILL_ENG_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SKILL_ENG_SCRIPTS))
 
-from adapt_comparator import (  # type: ignore[import-not-found]  # noqa: E402
+from adapt_comparator import (  # noqa: E402
     adapt_comparator_pair,
     verify_canonical_record,
 )
-from aggregate_benchmark import (  # type: ignore[import-not-found]  # noqa: E402
+from aggregate_benchmark import (  # noqa: E402
     _resolve_config_roles,
     generate_benchmark,
     generate_markdown,
 )
-from evaluate_quality_gates import (  # type: ignore[import-not-found]  # noqa: E402
+from evaluate_quality_gates import (  # noqa: E402
     evaluate_gates,
 )
 

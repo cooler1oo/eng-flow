@@ -1,6 +1,6 @@
 # 组件百科：复盘、高目标与技能工程（11 个）
 
-> **涵盖模块**：`modules/retro-and-high-ambition/skills/`（8 个） + `modules/skill-engineering/skills/`（3 个）  
+> **涵盖模块**：`modules/retro-and-high-ambition/skills/`（8 个） + `modules/skill-engineering/skills/`（3 个，脚本与编排入口均已对齐跨项目插件根寻址）  
 > **整体职责**：前者负责项目复盘、文档去散文化、架构深化和 4 条高目标专项攻坚；后者负责 Agent Skill 本身的“设计 → 基准测试 → 独立审计 → A/B 实证评测 → 发布门禁”全生命周期。
 
 ---

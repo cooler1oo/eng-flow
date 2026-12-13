@@ -130,7 +130,7 @@ flowchart LR
 - **已验证规则（来自 `layer_rules.toml`）**：
   - `contracts/`（共享契约层）禁止导入 `modules`、`workflows`、`scripts`。
   - `modules/`（业务模块层）禁止导入 `workflows`、`scripts`。
-  - `workflows/`（原生编排层）禁止导入 `modules`、`scripts`（必须通过子进程或共享契约解耦）。
+  - `workflows/`（原生编排层）禁止导入 `modules`、`scripts`（必须通过子进程或共享契约解耦）；顶层入口 `workflows/entrypoints/*.workflow` 将插件资产根（`plugin_root`）与目标业务工作区（`target_workspace`）拆分为两个正交接缝，确保跨项目无漂移运行。
 
 ---
 

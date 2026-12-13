@@ -2,9 +2,9 @@
 """Harness 知识基准与强制文档同步治理检查引擎（Fail-Closed，零外部依赖）。
 
 用于双层强制闸门：
-1. 第一层（Harness 内部）：由 modules/execution-gate/scripts/gate_core.py 的 Stop 钩子调用
-   `python scripts/docs_governance.py --check-all --mode working-tree`
-2. 第二层（GitHub 独立合并）：由 .github/workflows/docs-governance.yml 调用
+1. 第一层（本地提交闸门）：由 `.pre-commit-config.yaml` 调用
+   `python scripts/docs_governance.py --check-all --mode staged`
+2. 第二层（GitHub 独立合并）：由 `.github/workflows/docs-governance.yml` 调用
    `python scripts/docs_governance.py --check-all --mode pr --base origin/main`
 """
 
@@ -99,6 +99,12 @@ def _matches_prefix(rel_path: str, pattern: str) -> bool:
     return p == pat or p.startswith(pat + "/")
 
 
+def _is_component_documented(name: str, doc_text: str) -> bool:
+    """用词边界正则校验组件名是否真实出现在文档中，避免短名（如 pr）被 project/print 误命中。"""
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(name) + r"(?![A-Za-z0-9_-])")
+    return pattern.search(doc_text) is not None
+
+
 def _collect_repo_discovered_components(repo_root: Path) -> set[str]:
     """扫描仓库中必须被 registry.json 纳管的真实工作流组件路径。"""
     discovered: set[str] = set()
@@ -106,11 +112,36 @@ def _collect_repo_discovered_components(repo_root: Path) -> set[str]:
     if modules_dir.is_dir():
         for skill_md in modules_dir.rglob("SKILL.md"):
             discovered.add(skill_md.relative_to(repo_root).as_posix())
+        for mod_script in modules_dir.glob("*/scripts/*"):
+            if (
+                mod_script.is_file()
+                and mod_script.suffix in (".py", ".js")
+                and mod_script.name != "__init__.py"
+            ):
+                discovered.add(mod_script.relative_to(repo_root).as_posix())
+        gate_checks = modules_dir / "execution-gate" / "checks"
+        if gate_checks.is_dir():
+            for chk in gate_checks.glob("*.py"):
+                if chk.name != "__init__.py":
+                    discovered.add(chk.relative_to(repo_root).as_posix())
+    tools_dir = repo_root / "tools"
+    if tools_dir.is_dir():
+        for tool_py in tools_dir.rglob("*.py"):
+            if tool_py.name != "__init__.py":
+                discovered.add(tool_py.relative_to(repo_root).as_posix())
     workflows_dir = repo_root / "workflows"
     if workflows_dir.is_dir():
         for wf in workflows_dir.glob("*.py"):
             if wf.name != "__init__.py":
                 discovered.add(wf.relative_to(repo_root).as_posix())
+        ep_dir = workflows_dir / "entrypoints"
+        if ep_dir.is_dir():
+            for ep in ep_dir.glob("*.workflow"):
+                discovered.add(ep.relative_to(repo_root).as_posix())
+    contracts_dir = repo_root / "contracts"
+    if contracts_dir.is_dir():
+        for cf in contracts_dir.glob("*.json"):
+            discovered.add(cf.relative_to(repo_root).as_posix())
     ci_dir = repo_root / ".github" / "workflows"
     if ci_dir.is_dir():
         for yml in ci_dir.glob("*.yml"):
@@ -118,7 +149,11 @@ def _collect_repo_discovered_components(repo_root: Path) -> set[str]:
     scripts_dir = repo_root / "scripts"
     if scripts_dir.is_dir():
         for sc in scripts_dir.glob("*.py"):
-            discovered.add(sc.relative_to(repo_root).as_posix())
+            if sc.name != "__init__.py":
+                discovered.add(sc.relative_to(repo_root).as_posix())
+    rules_agents = repo_root / "rules" / "AGENTS.md"
+    if rules_agents.is_file():
+        discovered.add("rules/AGENTS.md")
     return discovered
 
 
@@ -185,7 +220,7 @@ def check_consistency(repo_root: Path) -> list[GovernanceIssue]:
         else:
             if doc_path not in doc_cache:
                 doc_cache[doc_path] = doc_file.read_text(encoding="utf-8")
-            if name not in doc_cache[doc_path]:
+            if not _is_component_documented(name, doc_cache[doc_path]):
                 issues.append(
                     GovernanceIssue(
                         "COMPONENT_NOT_DOCUMENTED",

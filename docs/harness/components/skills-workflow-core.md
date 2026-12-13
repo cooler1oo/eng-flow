@@ -1,6 +1,6 @@
 # 组件百科：工作流核心技能（`workflow-core`，10 个）
 
-> **所属模块**：`modules/workflow-core/skills/`（归属 `eng-flow` 插件）  
+> **所属模块**：`modules/workflow-core/skills/`（归属 `eng-flow` 插件，跨项目资产路径统一基于 `~/.gemini/config/plugins/eng-flow/`）  
 > **整体职责**：负责“动手写代码之前”的全部工作——决定任务分档、厘清模糊需求、做需求访谈、梳理术语与架构决策、写规格书（Spec）并拆成可执行工单（Tickets）。
 
 ---

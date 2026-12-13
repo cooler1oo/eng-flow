@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 import uuid
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,11 @@ from typing import Any
 import pytest
 
 PLUGIN = Path(__file__).resolve().parent.parent
-ADAPTER = PLUGIN / "scripts" / "agate.py"
+SCRIPTS_DIR = PLUGIN / "scripts"
+ADAPTER = SCRIPTS_DIR / "agate.py"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import agate  # noqa: E402
 
 
 def run_hook(
@@ -28,36 +33,28 @@ def run_hook(
     state_dir: Path,
     cwd: Path | None = None,
     extra_env: dict[str, str | None] | None = None,
-) -> tuple[dict[str, Any], subprocess.CompletedProcess[bytes]]:
-    env = dict(os.environ)
-    env["GATE_STATE_DIR"] = str(state_dir)
-    env["GATE_LOG_DIR"] = str(state_dir)
-    env.pop("GATE_HOME", None)
-    # Isolate optional gate env vars unless explicitly passed by test
-    for k in (
-        "GATE_CIRCUIT_RESET",
-        "GATE_SKILL_QUALITY_REPORT",
-        "GATE_SKILL_PUBLISH_DIRS",
-        "GATE_PROTECT_MAIN",
-    ):
-        env.pop(k, None)
+) -> tuple[dict[str, Any], Any]:
+    merged_env: dict[str, str | None] = {
+        "GATE_HOME": None,
+        "GATE_CIRCUIT_RESET": None,
+        "GATE_SKILL_QUALITY_REPORT": None,
+        "GATE_SKILL_PUBLISH_DIRS": None,
+        "GATE_PROTECT_MAIN": None,
+    }
     if extra_env:
-        for k, v in extra_env.items():
-            if v is None:
-                env.pop(k, None)
-            else:
-                env[k] = v
-    proc = subprocess.run(
-        [sys.executable, str(ADAPTER), sub],
-        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=str(cwd or PLUGIN),
-        env=env,
-        timeout=30,
+        merged_env.update(extra_env)
+    out, stderr_text, rc = agate.dispatch_event(
+        sub,
+        payload,
+        state_dir=state_dir,
+        cwd=cwd or PLUGIN,
+        extra_env=merged_env,
     )
-    raw = proc.stdout.decode("utf-8", "replace").strip()
-    out = json.loads(raw) if raw else {}
+    proc = types.SimpleNamespace(
+        returncode=rc,
+        stdout=json.dumps(out, ensure_ascii=False).encode("utf-8"),
+        stderr=stderr_text.encode("utf-8"),
+    )
     return out, proc
 
 
@@ -232,12 +229,15 @@ def test_circuit_breaker_full_state_transitions(tmp_path: Path) -> None:
     assert pre_again.get("decision") == "allow"
 
 
-def test_circuit_breaker_exempt_when_switching_verify_target(tmp_path: Path) -> None:
+def test_circuit_breaker_stays_locked_when_running_unrelated_verify_command(
+    tmp_path: Path,
+) -> None:
+    """Q4 严格熔断：触发 CIRCUIT_OPEN 后，跑其他无关验证命令不能偷偷解锁，只有原命令转绿或显式重置才解锁。"""
     state_dir = tmp_path / "state"
     work = tmp_path / "work"
     work.mkdir()
     app_py = work / "app.py"
-    sid = "cb-switch-" + uuid.uuid4().hex[:8]
+    sid = "cb-strict-" + uuid.uuid4().hex[:8]
     _mark_investigated(sid, app_py, state_dir, work)
 
     # Trip circuit on target A
@@ -255,9 +255,10 @@ def test_circuit_breaker_exempt_when_switching_verify_target(tmp_path: Path) -> 
     )
     assert pre_blocked.get("decision") == "deny"
 
-    # Switch to a different verification target B (single failure or pass) -> unblocks code edit
-    _run_verify_post(sid, "pytest tests/test_b.py", 1, state_dir, work)
-    pre_switched, _ = run_hook(
+    # Running an unrelated verify command (fail or pass) must NOT silently unlock edits
+    _run_verify_post(sid, "pytest tests/test_b.py", 0, state_dir, work)
+    _run_verify_post(sid, "ruff check .", 0, state_dir, work)
+    pre_still_blocked, _ = run_hook(
         "pre",
         {
             "conversationId": sid,
@@ -267,13 +268,13 @@ def test_circuit_breaker_exempt_when_switching_verify_target(tmp_path: Path) -> 
         state_dir,
         cwd=work,
     )
-    assert pre_switched.get("decision") == "allow", (
-        f"switching to a different verify target should not block edits, got {pre_switched}"
+    assert pre_still_blocked.get("decision") == "deny", (
+        f"unrelated verify command must not unlock CIRCUIT_OPEN, got {pre_still_blocked}"
     )
 
-    # Target B failing a 2nd consecutive time trips circuit for B
-    _run_verify_post(sid, "pytest tests/test_b.py", 1, state_dir, work)
-    pre_blocked_b, _ = run_hook(
+    # Passing the original failing target A unlocks edits
+    _run_verify_post(sid, "pytest tests/test_a.py", 0, state_dir, work)
+    pre_unlocked, _ = run_hook(
         "pre",
         {
             "conversationId": sid,
@@ -283,7 +284,9 @@ def test_circuit_breaker_exempt_when_switching_verify_target(tmp_path: Path) -> 
         state_dir,
         cwd=work,
     )
-    assert pre_blocked_b.get("decision") == "deny"
+    assert pre_unlocked.get("decision") == "allow", (
+        f"original target passing must unlock CIRCUIT_OPEN, got {pre_unlocked}"
+    )
 
 
 def test_circuit_breaker_explicit_reset_env_and_command_with_audit(
@@ -389,14 +392,14 @@ def test_circuit_breaker_explicit_reset_env_and_command_with_audit(
         ),
         # fail A, fail B -> allow (different targets)
         ([("pytest tests/a.py", 1), ("pytest tests/b.py", 1)], False),
-        # fail A x2, then switch to B (pass) -> allow
+        # fail A x2, then switch to B (pass) -> still deny under strict Q4 circuit breaker
         (
             [
                 ("pytest tests/a.py", 1),
                 ("pytest tests/a.py", 1),
                 ("pytest tests/b.py", 0),
             ],
-            False,
+            True,
         ),
         # fail A x2, then pass A -> allow
         (
@@ -1025,3 +1028,311 @@ def test_skill_release_gate_allows_non_skill_plugin_sync_and_blocks_skill_drift(
         assert pre_adv.get("decision") == "deny", (
             f"adversarial command must be Fail-Closed denied: {adv_cmd!r}, got {pre_adv}"
         )
+
+
+def test_monorepo_plugin_root_resolves_module_gate_home_for_project_checks(
+    tmp_path: Path,
+) -> None:
+    """P0-1 回归：整合插件 PLUGIN_ROOT 指向 eng-flow 根目录时，GATE_HOME 必须回落到 modules/execution-gate。"""
+    repo = tmp_path / "biz-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    adopted_file = tmp_path / "adopted.json"
+    repo_key = os.path.normcase(os.path.realpath(str(repo)))
+    adopted_file.write_text(json.dumps({repo_key: True}), encoding="utf-8")
+
+    # 模拟 Antigravity 宿主传入整合插件根目录（根目录下无 checks/run.py）
+    eng_flow_root = PLUGIN.parent.parent
+    assert not (eng_flow_root / "checks" / "run.py").exists()
+    out, _ = run_hook(
+        "stop",
+        {"conversationId": "monorepo-gate-home", "cwd": str(repo)},
+        state_dir,
+        cwd=repo,
+        extra_env={
+            "PLUGIN_ROOT": str(eng_flow_root),
+            "GATE_ADOPTED_FILE": str(adopted_file),
+        },
+    )
+    assert out.get("decision") == "continue", (
+        f"signed repo missing checks must be blocked even when PLUGIN_ROOT=eng-flow root, got {out}"
+    )
+    assert "rules incomplete" in out.get("reason", "")
+
+
+def test_out_of_workspace_files_do_not_trigger_frontend_or_code_stop_gate(
+    tmp_path: Path,
+) -> None:
+    """Q2 回归：写入工作区外/临时目录的 .html 和 .py 不触发 INV 与 Stop 验证拦截；工作区内仍正常拦截。"""
+    state_dir = tmp_path / "state"
+    work = tmp_path / "workspace"
+    outside = tmp_path / "outside_temp"
+    work.mkdir()
+    outside.mkdir()
+    outside_html = outside / "architecture-review.html"
+    outside_py = outside / "scratch.py"
+    outside_py.write_text("x = 1\n", encoding="utf-8")
+    sid = "ws-scope-" + uuid.uuid4().hex[:8]
+
+    # 工作区外编辑已存在文件不触发 INV，且写 .html/.py 后 Stop 直接放行
+    pre_out, _ = run_hook(
+        "pre",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {"name": "edit_file", "args": {"Path": str(outside_py)}},
+        },
+        state_dir,
+        cwd=work,
+    )
+    assert pre_out.get("decision") == "allow"
+
+    for p in (outside_html, outside_py):
+        run_hook(
+            "post",
+            {
+                "conversationId": sid,
+                "cwd": str(work),
+                "toolCall": {"name": "write_file", "args": {"Path": str(p)}},
+                "toolResponse": {"exit_code": 0},
+            },
+            state_dir,
+            cwd=work,
+        )
+
+    stop_out, _ = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop_out == {}, (
+        f"out-of-workspace writes must not block Stop, got {stop_out}"
+    )
+
+    # 工作区内的 .html 仍正常触发前端验收拦截
+    inside_html = work / "index.html"
+    run_hook(
+        "post",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {"name": "write_file", "args": {"Path": str(inside_html)}},
+            "toolResponse": {"exit_code": 0},
+        },
+        state_dir,
+        cwd=work,
+    )
+    stop_in, _ = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop_in.get("decision") == "continue"
+    assert "FRONTEND EDITED" in stop_in.get("reason", "")
+
+
+def test_second_stop_release_clears_state_so_third_stop_does_not_spam_logs(
+    tmp_path: Path,
+) -> None:
+    """P1-4 回归：二次 Stop 释放后清理已释放项，第三次无新改动的 Stop 不再重复刷 unverified_release。"""
+    state_dir = tmp_path / "state"
+    work = tmp_path / "work"
+    work.mkdir()
+    app_py = work / "app.py"
+    app_py.write_text("x = 1\n", encoding="utf-8")
+    sid = "stop-spam-" + uuid.uuid4().hex[:8]
+
+    run_hook(
+        "post",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {"name": "edit_file", "args": {"Path": str(app_py)}},
+            "toolResponse": {"exit_code": 0},
+        },
+        state_dir,
+        cwd=work,
+    )
+    stop1, _ = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop1.get("decision") == "continue"
+
+    stop2, proc2 = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop2 == {}
+    assert "UNVERIFIED_RELEASE" in proc2.stderr.decode("utf-8", "replace")
+
+    stop3, proc3 = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop3 == {}
+    assert "UNVERIFIED_RELEASE" not in proc3.stderr.decode("utf-8", "replace")
+
+
+def test_state_store_concurrent_updates_preserve_all_investigated_files(
+    tmp_path: Path,
+) -> None:
+    """P0-3 回归：并发多线程原子更新同一状态文件不丢数据且无残留 .tmp 文件。"""
+    import concurrent.futures
+
+    scripts_dir = str(PLUGIN / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import state_store
+
+    state_file = tmp_path / "concurrent.investigated"
+
+    def _add(idx: int) -> None:
+        def _mut(data: dict) -> dict:
+            files = list(data.get("files", []))
+            files.append(f"/repo/file_{idx}.py")
+            data["files"] = files
+            return data
+
+        state_store.atomic_update_json(
+            str(state_file), lambda: {"files": []}, _mut, timeout=5.0
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_add, range(20)))
+
+    final = state_store.read_json(str(state_file), lambda: {"files": []})
+    assert len(set(final["files"])) == 20
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_apply_edits_verify_checked_and_camel_case_is_error_detected(
+    tmp_path: Path,
+) -> None:
+    """P1-1 回归：apply_edits.verify 走危险命令检查，且驼峰 isError 不会被伪造成通过。"""
+    state_dir = tmp_path / "state"
+    work = tmp_path / "work"
+    work.mkdir()
+    app_py = work / "app.py"
+    app_py.write_text("x = 1\n", encoding="utf-8")
+    sid = "verify-camel-" + uuid.uuid4().hex[:8]
+    _mark_investigated(sid, app_py, state_dir, work)
+
+    # 1. apply_edits.verify 携带危险命令 -> PreToolUse 必须拦截
+    pre_danger, _ = run_hook(
+        "pre",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {
+                "name": "mcp_agy-dart_fast_apply_edits",
+                "args": {
+                    "cwd": str(work),
+                    "edits": [{"path": "app.py", "hunks": []}],
+                    "verify": "rm -rf /",
+                },
+            },
+        },
+        state_dir,
+        cwd=work,
+    )
+    assert pre_danger.get("decision") == "deny"
+
+    # 2. PostToolUse 返回驼峰 result.isError=True -> 不得记为 ran-check 通过
+    run_hook(
+        "post",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {"name": "edit_file", "args": {"Path": str(app_py)}},
+            "toolResponse": {"exit_code": 0},
+        },
+        state_dir,
+        cwd=work,
+    )
+    run_hook(
+        "post",
+        {
+            "conversationId": sid,
+            "cwd": str(work),
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "pytest tests/test_a.py"},
+            },
+            "result": {"isError": True, "output": "AssertionError"},
+        },
+        state_dir,
+        cwd=work,
+    )
+    stop_res, _ = run_hook(
+        "stop", {"conversationId": sid, "cwd": str(work)}, state_dir, cwd=work
+    )
+    assert stop_res.get("decision") == "continue", (
+        f"camelCase isError=True must not count as passing verification, got {stop_res}"
+    )
+
+
+def test_skill_release_gate_ignores_unrelated_plugin_config_and_allows_clean_cd_install(
+    tmp_path: Path,
+) -> None:
+    """P1-3 回归：不误拦其他插件非技能配置，且允许技能 0 漂移的 `cd <repo> && install_plugin.py --install`。"""
+    state_dir = tmp_path / "state"
+    src = tmp_path / "repo"
+    dst = tmp_path / "installed_eng_flow"
+    for root in (src, dst):
+        (root / "modules" / "demo" / "skills" / "alpha").mkdir(parents=True)
+        (root / "plugin.json").write_text('{"name": "eng-flow"}\n', encoding="utf-8")
+        (root / "modules" / "demo" / "skills" / "alpha" / "SKILL.md").write_text(
+            "---\nname: alpha\n---\n# Alpha\n", encoding="utf-8"
+        )
+    sid = "rel-narrow-" + uuid.uuid4().hex[:8]
+
+    # 1. 合法 `cd <src> && python scripts/install_plugin.py --install --target <dst>`（技能 0 漂移）-> 放行
+    cmd_ok = (
+        f'cd "{src}" && python scripts/install_plugin.py --install --target "{dst}"'
+    )
+    pre_cd, _ = run_hook(
+        "pre",
+        {
+            "conversationId": sid,
+            "cwd": str(tmp_path),
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd_ok}},
+        },
+        state_dir,
+        cwd=tmp_path,
+    )
+    assert pre_cd.get("decision") == "allow", (
+        f"clean cd && install_plugin.py with 0 skill drift must be allowed, got {pre_cd}"
+    )
+
+    # 2. 修改其他插件的非技能配置文件不被 SKILL_RELEASE_GATE 误拦
+    other_plugin_cfg = (
+        Path.home()
+        / ".gemini"
+        / "config"
+        / "plugins"
+        / "other-plugin"
+        / "settings.json"
+    )
+    pre_other, _ = run_hook(
+        "pre",
+        {
+            "conversationId": sid,
+            "cwd": str(src),
+            "toolCall": {"name": "write_file", "args": {"Path": str(other_plugin_cfg)}},
+        },
+        state_dir,
+        cwd=src,
+    )
+    assert pre_other.get("decision") == "allow", (
+        f"unrelated plugin non-skill config must not be blocked, got {pre_other}"
+    )
+
+
+def test_cap_retains_most_recent_investigated_files_beyond_limit() -> None:
+    """P0 实战回归：cap() 超出上限时必须保留最新的条目，不能截断丢弃刚读过的新文件。"""
+    scripts_dir = str(PLUGIN / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import gate_core
+
+    items = [f"/repo/file_{i}.py" for i in range(60)]
+    capped = gate_core.cap(items, limit=50)
+    assert len(capped) == 50
+    assert capped[0] == "/repo/file_10.py"
+    assert capped[-1] == "/repo/file_59.py"

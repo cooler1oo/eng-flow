@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Hook Adapter seam tests for Windows-safe path normalization and protected directory write guard."""
 
-import json
 import os
 import subprocess
 import sys
@@ -12,28 +11,25 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
-ADAPTER = os.path.join(PLUGIN, "scripts", "agate.py")
+SCRIPTS_DIR = os.path.join(PLUGIN, "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+import agate  # noqa: E402
 
 
 def run_pre(payload, state_dir, extra_env=None):
-    env = dict(os.environ)
-    env["GATE_STATE_DIR"] = state_dir
-    env["GATE_LOG_DIR"] = state_dir
-    env.pop("GATE_HOME", None)
+    merged_env = {"GATE_HOME": None}
     if extra_env:
-        env.update(extra_env)
-    proc = subprocess.run(
-        [sys.executable, ADAPTER, "pre"],
-        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        merged_env.update(extra_env)
+    out, stderr_text, rc = agate.dispatch_event(
+        "pre",
+        payload,
+        state_dir=state_dir,
         cwd=PLUGIN,
-        env=env,
-        timeout=30,
+        extra_env=merged_env,
     )
-    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
-    raw = proc.stdout.decode("utf-8", "replace").strip()
-    return json.loads(raw) if raw else {}
+    assert rc == 0, stderr_text
+    return out
 
 
 @pytest.mark.parametrize(

@@ -5,37 +5,37 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
+import types
 import uuid
 from pathlib import Path
+from typing import Any
 
 PLUGIN = Path(__file__).resolve().parent.parent
-ADAPTER = PLUGIN / "scripts" / "agate.py"
+SCRIPTS_DIR = PLUGIN / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import agate  # noqa: E402
 
 
 def run_hook(
     sub: str,
-    payload: dict,
+    payload: dict[str, Any],
     state_dir: Path,
     cwd: Path | None = None,
-) -> tuple[dict, subprocess.CompletedProcess]:
-    env = dict(os.environ)
-    env["GATE_STATE_DIR"] = str(state_dir)
-    env["GATE_LOG_DIR"] = str(state_dir)
-    env.pop("GATE_HOME", None)
-    proc = subprocess.run(
-        [sys.executable, str(ADAPTER), sub],
-        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=str(cwd or PLUGIN),
-        env=env,
-        timeout=30,
+) -> tuple[dict[str, Any], Any]:
+    out, stderr_text, rc = agate.dispatch_event(
+        sub,
+        payload,
+        state_dir=state_dir,
+        cwd=cwd or PLUGIN,
+        extra_env={"GATE_HOME": None},
     )
-    raw = proc.stdout.decode("utf-8", "replace").strip()
-    out = json.loads(raw) if raw else {}
+    proc = types.SimpleNamespace(
+        returncode=rc,
+        stdout=json.dumps(out, ensure_ascii=False).encode("utf-8"),
+        stderr=stderr_text.encode("utf-8"),
+    )
     return out, proc
 
 

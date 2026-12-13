@@ -457,10 +457,11 @@ def adapt_comparator_pair(
         ("B", cfg_b, crit_b, exp_b, sum_b),
     ):
         side_rubric = rubric[label]
-        side_metrics = (
-            metrics_by_cfg.get(cfg_name)
-            if isinstance(metrics_by_cfg.get(cfg_name), dict)
-            else {}
+        raw_side_metrics = (
+            metrics_by_cfg.get(cfg_name) if isinstance(metrics_by_cfg, dict) else None
+        )
+        side_metrics: dict[str, Any] = (
+            raw_side_metrics if isinstance(raw_side_metrics, dict) else {}
         )
         entry: dict[str, Any] = {
             "blind_label": label,
@@ -495,6 +496,7 @@ def adapt_comparator_pair(
         configurations[cfg_name] = entry
 
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta_dict: dict[str, Any] = meta if isinstance(meta, dict) else {}
     record = {
         "record_type": "comparator_pair",
         "evidence_source": evidence_source,
@@ -520,10 +522,10 @@ def adapt_comparator_pair(
         },
         "configurations": configurations,
         "evaluator_metadata": {
-            "comparator_model": meta.get("comparator_model"),
-            "executor_model": meta.get("executor_model"),
-            "blinded_at": meta.get("blinded_at"),
-            "unblinded_at": meta.get("unblinded_at") or now_utc,
+            "comparator_model": meta_dict.get("comparator_model"),
+            "executor_model": meta_dict.get("executor_model"),
+            "blinded_at": meta_dict.get("blinded_at"),
+            "unblinded_at": meta_dict.get("unblinded_at") or now_utc,
         },
     }
     return record, []
@@ -623,7 +625,11 @@ def verify_canonical_record(
 
     rec_cfgs = record.get("configurations")
     fresh_cfgs = fresh.get("configurations")
-    if not isinstance(rec_cfgs, dict) or set(rec_cfgs.keys()) != set(fresh_cfgs.keys()):
+    if (
+        not isinstance(rec_cfgs, dict)
+        or not isinstance(fresh_cfgs, dict)
+        or set(rec_cfgs.keys()) != set(fresh_cfgs.keys())
+    ):
         mismatches.append(
             "configurations keys mismatch between canonical record and raw sources"
         )
@@ -651,7 +657,15 @@ def verify_canonical_record(
     return fresh, []
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     parser = argparse.ArgumentParser(
         description="Unblind a raw Blind Comparator comparison.json using an external blind_mapping.json into a Canonical Evaluation Record."
     )

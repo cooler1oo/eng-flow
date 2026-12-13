@@ -43,7 +43,7 @@ If critical requirements are ambiguous, ask concise clarifying questions before 
 Read `references/tdd-baseline.md` to match the test design to the skill type.
 
 1. Dispatch isolated baseline runs via `invoke_subagent` on the acceptance tasks WITHOUT the skill.
-2. Inspect completed transcripts via ``read_file` on the subagent transcript`.
+2. Inspect completed transcripts via `read_file` on the subagent transcript path.
 3. Record exact failures, omissions, rationalizations, wall-clock duration, and tool-call counts.
 4. If baseline already passes every criterion cleanly, stop and report that a skill is unnecessary.
 
@@ -72,7 +72,7 @@ Authoring rules for this Harness:
 Run the bundled validator before any eval or persistence:
 
 ```bash
-python modules/skill-engineering/scripts/validate_skill.py skills/<kebab-case-name> --json
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/validate_skill.py skills/<kebab-case-name> --json
 ```
 
 Fix all `errors` and review all `warnings` (syntax errors, broken links, orphaned files, missing trigger clause, formatting violations).
@@ -100,28 +100,28 @@ When `skill-optimizer` returns findings, apply minimal targeted edits, re-run de
 
 ### Step 7: Release Gate, Persist, and Package
 
-Fetch the shared quality-gates policy via ``read_file`(name="skill-engineering", filenames=["references/quality-gates.md"])`; it is the single source of truth for thresholds and status labels. Before calling `plugin publish / install_plugin.py` or `plugin update / install_plugin.py`, verify every mandatory gate and record any approved exception explicitly.
+Read the shared quality-gates policy via `read_file` at `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/skills/skill-engineering/references/quality-gates.md`; it is the single source of truth for thresholds and status labels. Before syncing or publishing a skill into `~/.gemini/config/plugins/eng-flow/` or `~/.gemini/config/skills/`, verify every mandatory gate and record any approved exception explicitly.
 
-**Mandatory refusal**: If independent Review/Eval is missing, a hard gate fails, or an unresolved Bucket D regression remains, **REFUSE to persist or publish the skill** (do NOT call `plugin publish / install_plugin.py` or `plugin update / install_plugin.py`). Return `BLOCKED` or `FAIL` with the exact failed gates and required fixes. A recommendation/exception must never be silently represented as a pass.
+**Mandatory refusal**: If independent Review/Eval is missing, a hard gate fails, or an unresolved Bucket D regression remains, **REFUSE to persist or publish the skill** (do NOT run `scripts/install_plugin.py --install` or write into global skill directories). Return `BLOCKED` or `FAIL` with the exact failed gates and required fixes. A recommendation/exception must never be silently represented as a pass.
 
-Only when all release gates pass, persist the skill into the Harness database:
+Only when all release gates pass (`status == "PASS"` and `can_persist == true` in `quality_gates_report.json`), sync the plugin from the repository root:
 
-- Multi-file skill: `plugin publish / install_plugin.py(skill_dir="/working_dir/<conv_id>/skills/<kebab-case-name>")`
-- Single-file skill: `plugin publish / install_plugin.py(content=...)`
-- Updating an existing skill (only with explicit user approval): `plugin update / install_plugin.py(name="<kebab-case-name>", skill_dir=...)`
+```bash
+python scripts/install_plugin.py --install --verify
+```
 
 If an exportable `.skill` archive is requested, package it with:
 
 ```bash
-python modules/skill-engineering/scripts/package_skill.py skills/<kebab-case-name>
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/package_skill.py skills/<kebab-case-name>
 ```
 
 ## Bundled Resources
 
 - `references/tdd-baseline.md`: Read in Step 2 to design RED-GREEN-REFACTOR baselines and choose pressure vs retrieval tests.
 - `references/schemas.md`: Read in Step 5 for exact `evals.json`, `grading.json`, and `benchmark.json` schemas.
-- Shared `modules/skill-engineering/scripts/validate_skill.py`: Run in Step 4 to validate YAML frontmatter, links, orphaned files, and code syntax.
-- Shared `modules/skill-engineering/scripts/package_skill.py`: Run in Step 7 only when creating a portable `.skill` archive.
+- Shared validator (`~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/validate_skill.py`): Run in Step 4 to validate YAML frontmatter, links, orphaned files, and code syntax.
+- Shared packager (`~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/package_skill.py`): Run in Step 7 only when creating a portable `.skill` archive.
 
 ## Environment Limitations (Honest Disclosure)
 

@@ -1,6 +1,6 @@
 # 组件百科：构建与验证技能（`build-and-verify`，12 个）
 
-> **所属模块**：`modules/build-and-verify/skills/`（归属 `eng-flow` 插件）  
+> **所属模块**：`modules/build-and-verify/skills/`（归属 `eng-flow` 插件，`code-review` 等编排与清单均已对齐跨项目插件根寻址）  
 > **整体职责**：负责“设计锁定 → 编码实现 → 故障诊断 → 影响面验证 → 代码评审 → 换窗交接 → 提交 PR”的完整工程交付闭环。
 
 ---

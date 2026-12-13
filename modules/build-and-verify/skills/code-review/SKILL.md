@@ -9,7 +9,14 @@ Two-axis single-pass review of the diff between `HEAD` and a fixed point:
 - **Standards**: conformance to documented repo coding standards plus the Fowler smell baseline.
 - **Spec**: faithful implementation of the originating issue or specification.
 
-Run both axes in **parallel fresh-context subagents** via Antigravity native `run_workflow` (`workflows/code_review_workflow.py`, output validated against `contracts/schemas/code-review-report.schema.json`) to avoid cross-axis pollution, then aggregate side by side. Mount `contracts/checklists/security.md` on the Standards axis for untrusted input, auth, storage, or external integration changes.
+Run both axes in **parallel fresh-context subagents** via Antigravity native `run_workflow`:
+
+```text
+ScriptPath: ~/.gemini/config/plugins/eng-flow/workflows/entrypoints/code_review.workflow
+Args: {"fixed_point": "<ref>", "spec_source": "<path-or-null>", "high_risk": false}
+```
+
+Output is validated against `~/.gemini/config/plugins/eng-flow/contracts/schemas/code-review-report.schema.json`, and the Standards axis automatically mounts `contracts/checklists/security.md`, `references/smell-baseline.md`, and the target repository's `CODING_STANDARDS.md` (if present). Override the plugin root via `ENG_FLOW_PLUGIN_ROOT` or `Args.plugin_root` when running from a custom checkout.
 
 Use the repository's configured issue tracker if provided; otherwise fall back automatically to GitHub MCP (for GitHub repos) or local spec files under `docs/`, `specs/`, or `.scratch/`.
 

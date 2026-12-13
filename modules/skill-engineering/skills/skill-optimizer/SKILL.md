@@ -13,7 +13,7 @@ Independent auditing, empirical evaluation, and optimization diagnosis engine fo
 - **Review**: Static inspection of the skill bundle (`SKILL.md` + `references/` + `scripts/` + `assets/`) against structured rubrics. Checks quality of writing, structure, and routing signals; does NOT prove runtime task improvement.
 - **Eval**: Empirical execution of real tasks comparing no-skill baseline against with-skill runs. Proves whether the skill actually improves agent behavior.
 
-Release thresholds and blocking rules live exclusively in `skill-engineering/references/quality-gates.md` (single source of truth).
+Release thresholds and blocking rules live exclusively in `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/skills/skill-engineering/references/quality-gates.md` (single source of truth).
 
 ## Workflow A: Independent Review (Static Quality Audit)
 
@@ -24,7 +24,7 @@ Run Review before expensive task evals to catch structural and clarity defects e
 Run the bundled validator and save JSON output:
 
 ```bash
-python modules/skill-engineering/scripts/validate_skill.py <path-to-skill-dir> --json > <temp-dir>/validation.json
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/validate_skill.py <path-to-skill-dir> --json > <temp-dir>/validation.json
 ```
 
 Inspect all `errors` and `warnings` (YAML validity, naming rules, invocation-aware trigger rules, broken links, orphaned bundle files, Python/JS syntax, body line count). User-invoked skills (`disable-model-invocation: true`, treated as a policy marker in this Harness rather than a platform hard block) do not require model-facing trigger wording.
@@ -44,10 +44,10 @@ Require the Reviewer subagent to quote verbatim phrases, match rubric anchors (u
 Run the bundled scorer:
 
 ```bash
-python modules/skill-engineering/scripts/score_review.py <temp-dir>/validation.json <temp-dir>/judge_eval.json --rubrics-dir modules/skill-engineering/skills/skill-optimizer/references --threshold 85
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/score_review.py <temp-dir>/validation.json <temp-dir>/judge_eval.json --rubrics-dir ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/skills/skill-optimizer/references --threshold 85
 ```
 
-Note: The Review weights (`0.2 / 0.4 / 0.4`) and rubrics are local adaptations of Tessl `default-skill-review`, and apply ONLY to static Review. The >= 85/100 release gate and Experiment A criteria weights are local project policies defined in `skill-engineering/references/quality-gates.md`, not official Tessl or Anthropic standards.
+Note: The Review weights (`0.2 / 0.4 / 0.4`) and rubrics are local adaptations of Tessl `default-skill-review`, and apply ONLY to static Review. The >= 85/100 release gate and Experiment A criteria weights are local project policies defined in `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/skills/skill-engineering/references/quality-gates.md`, not official Tessl or Anthropic standards.
 
 Present findings ordered by priority:
 
@@ -77,7 +77,7 @@ Purpose: Measure whether the skill's instructions genuinely improve task executi
 4. **Aggregate**: Compute paired objective stats, weighted score, Core 100%, Critical zero-regression, blind comparator summary, and 4-bucket classification with:
 
 ```bash
-python modules/skill-engineering/scripts/aggregate_benchmark.py <eval-workspace>/iteration-N \
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/aggregate_benchmark.py <eval-workspace>/iteration-N \
   --evals-file <path/to/evals.json> \
   --skill-name <skill-name> \
   --executor-model <actual-executor-model> \
@@ -95,7 +95,7 @@ Purpose: Verify whether the Harness naturally activates the skill on intended ta
    - **Near-miss negative triggers**: Prompts sharing domain keywords that should NOT invoke the skill.
 2. Dispatch fresh isolated `invoke_subagent` runs with the raw user prompt only (NO instruction to load the skill).
 3. Inspect each transcript via `read_file` on the subagent transcript to observe whether the Antigravity skill loader was called on the target skill.
-4. Compute Positive Trigger Recall (`TP / (TP + FN)`) and Negative Trigger Specificity (`TN / (TN + FP)`) against the policy targets and exception rules in `skill-engineering/references/quality-gates.md`. Report positive predictive precision (`TP / (TP + FP)`) separately; never label specificity as precision.
+4. Compute Positive Trigger Recall (`TP / (TP + FN)`) and Negative Trigger Specificity (`TN / (TN + FP)`) against the policy targets and exception rules in `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/skills/skill-engineering/references/quality-gates.md`. Report positive predictive precision (`TP / (TP + FP)`) separately; never label specificity as precision.
 
 ## Workflow C: Four-Bucket Triage and Root-Cause Diagnosis
 
@@ -116,8 +116,8 @@ Scan across all bundle files (`SKILL.md`, `references/*`) for contradictions bef
 - `references/rubrics/content.json`: Adapted Tessl 1 to 5 anchored content rubric.
 - `references/grader.md`: Independent subagent grading protocol (structured `criterion_results` + legacy compatibility).
 - `references/comparator.md`: Blind A/B output comparison protocol and unblinding handoff.
-- `contracts/schemas/config.schema.json`, `contracts/schemas/rubric.schema.json`, `contracts/schemas/criterion.schema.json`, `contracts/schemas/evals.schema.json`, `contracts/schemas/grading.schema.json`, `contracts/schemas/comparison.schema.json`, `contracts/schemas/blind-mapping.schema.json`, `contracts/schemas/canonical-record.schema.json`, `contracts/schemas/benchmark.schema.json`, `contracts/schemas/quality-gates.schema.json`: Formal Draft 2020-12 JSON Schemas for all Review, Eval, Comparator, Benchmark, and Quality Gate artifacts.
-- Shared scripts under `modules/skill-engineering/scripts/`: `validate_skill.py`, `score_review.py`, `adapt_comparator.py`, `aggregate_benchmark.py`.
+- Shared JSON Schemas under `~/.gemini/config/plugins/eng-flow/contracts/schemas/` (`config`, `rubric`, `criterion`, `evals`, `grading`, `comparison`, `blind-mapping`, `canonical-record`, `benchmark`, `quality-gates`): Formal Draft 2020-12 JSON Schemas for all Review, Eval, Comparator, Benchmark, and Quality Gate artifacts.
+- Shared scripts under `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/`: `validate_skill.py`, `score_review.py`, `adapt_comparator.py`, `aggregate_benchmark.py`.
 
 ## Environment Limitations (Honest Disclosure)
 

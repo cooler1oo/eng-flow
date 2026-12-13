@@ -38,10 +38,19 @@ select = ["E4", "E7", "E9", "F", "B", "BLE", "S105", "S106", "S107"]
 [tool.mypy]
 python_version = "3.11"
 explicit_package_bases = true
-files = ["app", "tests", "scripts", "workflows", "tools"]
-exclude = [
-    "^modules/execution-gate/checks/template/",
-    "^modules/skill-engineering/scripts/",
+files = [
+    "app",
+    "tests",
+    "scripts",
+    "workflows",
+    "tools",
+    "modules/execution-gate/scripts",
+    "modules/execution-gate/checks",
+    "modules/skill-engineering/scripts",
 ]
 warn_unused_ignores = true
 check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["yaml"]
+ignore_missing_imports = true

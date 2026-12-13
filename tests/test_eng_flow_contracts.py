@@ -23,20 +23,21 @@ SCHEMAS_DIR = REPO_ROOT / "contracts/schemas"
 if str(SKILL_ENG_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SKILL_ENG_SCRIPTS))
 
-from adapt_comparator import (  # type: ignore[import-not-found]  # noqa: E402
+from adapt_comparator import (  # noqa: E402
     adapt_comparator_pair,
 )
-from aggregate_benchmark import (  # type: ignore[import-not-found]  # noqa: E402
+from aggregate_benchmark import (  # noqa: E402
     classify_bucket,
     generate_benchmark,
 )
-from check_dependencies import (  # type: ignore[import-not-found]  # noqa: E402
+from check_dependencies import (  # noqa: E402
     _load_installed_from_dir,
     check_dependencies,
 )
-from evaluate_quality_gates import (  # type: ignore[import-not-found]  # noqa: E402
+from evaluate_quality_gates import (  # noqa: E402
     evaluate_gates,
 )
+from validate_skill import validate_skill_dir  # noqa: E402
 
 
 def _build_schema_registry() -> Registry[Any]:
@@ -852,12 +853,20 @@ def test_bundle_invariants_46_skills_valid_and_no_web_legacy_tokens() -> None:
         for token in forbidden_web_tokens:
             assert token not in text, f"Legacy web token '{token}' found in {sf}"
 
-        proc = subprocess.run(
-            [sys.executable, str(val_script), str(sf.parent), "--json"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        res = json.loads(proc.stdout)
+        res = validate_skill_dir(sf.parent)
         assert res["errors"] == [], f"{sf} errors: {res['errors']}"
         assert res["warnings"] == [], f"{sf} warnings: {res['warnings']}"
+
+    # Keep 1 real CLI subprocess smoke check so the CLI JSON interface stays verified.
+    smoke_proc = subprocess.run(
+        [sys.executable, str(val_script), str(skill_mds[0].parent), "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert smoke_proc.returncode == 0, smoke_proc.stderr
+    smoke_res = json.loads(smoke_proc.stdout)
+    assert smoke_res["errors"] == [], smoke_res["errors"]
+    assert smoke_res["warnings"] == [], smoke_res["warnings"]

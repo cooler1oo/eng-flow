@@ -80,13 +80,13 @@ Spawn with a fresh context window at design freeze and pre-delivery acceptance i
   - `direct` (S-tier default): single agent executes end-to-end.
   - `coordinator` (M/L-tier default): PM Coordinator delegates implementation/verification to fresh-context specialist workers (`invoke_subagent`) while pausing for the user only at explicit HITL boundaries.
   - `swarm` (explicit `/swarm` only): multi-agent board coordination.
-- **Mounted Expert Checklists (`contracts/checklists/`)**:
-  - Design / Architecture: read `contracts/checklists/documentation.md` and `contracts/checklists/performance.md` when touching public APIs or latency-sensitive paths.
-  - Review / Security: `workflows/code_review_workflow.py` mounts `contracts/checklists/security.md` on the Standards axis.
-  - Delivery / CI: read `contracts/checklists/ci-cd.md` when modifying pipelines or release gates.
-- **Native Orchestrators (`workflows/`)**:
-  - Two-axis code review -> `workflows/code_review_workflow.py` (schema: `contracts/schemas/code-review-report.schema.json`).
-  - Skill Engineering P4-P7 eval & release gate -> `workflows/skill_eval_workflow.py` (schema: `contracts/schemas/skill-eval-pipeline.schema.json`).
+- **Mounted Expert Checklists (`~/.gemini/config/plugins/eng-flow/contracts/checklists/`, overridable via `$ENG_FLOW_PLUGIN_ROOT`)**:
+  - Design / Architecture: read `~/.gemini/config/plugins/eng-flow/contracts/checklists/documentation.md` and `~/.gemini/config/plugins/eng-flow/contracts/checklists/performance.md` when touching public APIs or latency-sensitive paths.
+  - Review / Security: `~/.gemini/config/plugins/eng-flow/workflows/entrypoints/code_review.workflow` mounts `contracts/checklists/security.md` and `smell-baseline.md` on the Standards axis.
+  - Delivery / CI: read `~/.gemini/config/plugins/eng-flow/contracts/checklists/ci-cd.md` when modifying pipelines or release gates.
+- **Native Orchestrators (`~/.gemini/config/plugins/eng-flow/workflows/entrypoints/`)**:
+  - Two-axis code review -> `run_workflow(ScriptPath="~/.gemini/config/plugins/eng-flow/workflows/entrypoints/code_review.workflow", Args={"fixed_point": "<ref>", "spec_source": null, "high_risk": false})` (schema: `contracts/schemas/code-review-report.schema.json`).
+  - Skill Engineering P4-P7 eval & release gate -> `run_workflow(ScriptPath="~/.gemini/config/plugins/eng-flow/workflows/entrypoints/skill_eval.workflow", Args={"skill_name": "...", "skill_dir": "...", "eval_workspace": "..."})` (schema: `contracts/schemas/skill-eval-pipeline.schema.json`).
 
 ## In-Place Fix and Circuit Breaker (`Attack the Premise`)
 

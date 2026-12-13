@@ -1,49 +1,51 @@
 {
   "schema_version": "1.0.0",
-  "bundle_skill_count": 33,
+  "bundle_skill_count": 46,
   "audit_corrections": [
     {
       "skill": "prototype",
       "status": "IN_BUNDLE",
-      "bundle_path": "04-build-and-verify/prototype/SKILL.md",
-      "note": "Earlier review listed prototype as an external dependency of wayfinder; verified present in the 33-skill bundle."
+      "bundle_path": "modules/build-and-verify/skills/prototype/SKILL.md",
+      "note": "Earlier review listed prototype as an external dependency of wayfinder; verified present in the eng-flow monorepo bundle."
     },
     {
       "skill": "grilling",
       "status": "IN_BUNDLE",
-      "bundle_path": "03-workflow-core/grilling/SKILL.md",
-      "note": "Earlier review listed grilling as an external dependency of wayfinder; verified present in the 33-skill bundle."
+      "bundle_path": "modules/workflow-core/skills/grilling/SKILL.md",
+      "note": "Earlier review listed grilling as an external dependency of wayfinder; verified present in the eng-flow monorepo bundle."
     },
     {
       "skill": "domain-modeling",
       "status": "IN_BUNDLE",
-      "bundle_path": "03-workflow-core/domain-modeling/SKILL.md",
-      "note": "Earlier review listed domain-modeling as an external dependency of wayfinder; verified present in the 33-skill bundle."
+      "bundle_path": "modules/workflow-core/skills/domain-modeling/SKILL.md",
+      "note": "Earlier review listed domain-modeling as an external dependency of wayfinder; verified present in the eng-flow monorepo bundle."
     }
   ],
   "external_dependencies": [
     {
       "name": "research",
-      "invocation_form": "user:research",
-      "in_bundle": false,
-      "dependency_origin": "external_harness_skill",
+      "invocation_form": "research",
+      "in_bundle": true,
+      "bundle_path": "modules/utilities/skills/research/SKILL.md",
+      "dependency_origin": "internalized_in_eng_flow_v1",
       "called_by": [
-        "03-workflow-core/wayfinder/SKILL.md"
+        "modules/workflow-core/skills/wayfinder/SKILL.md"
       ],
       "purpose": "Execute AFK research subagent tickets (wayfinder:research) against external documentation, APIs, or knowledge bases.",
       "required_for_bundle": false,
       "required_for_feature": true,
       "applicable_feature": "wayfinder:research AFK tickets",
-      "missing_strategy": "BLOCK execution of wayfinder:research tickets before dispatching subagents; instruct user to install user:research in the Harness or convert the ticket to a HITL task.",
+      "missing_strategy": "BLOCK execution of wayfinder:research tickets before dispatching subagents; verify eng-flow plugin installation includes modules/utilities/skills/research or convert the ticket to a HITL task.",
       "safe_alternative": "Convert the ticket to a HITL task or perform manual primary-source lookup with explicit user approval; do not silently fabricate a replacement skill."
     },
     {
       "name": "setup-matt-pocock-skills",
       "invocation_form": "/setup-matt-pocock-skills",
-      "in_bundle": false,
-      "dependency_origin": "external_harness_skill",
+      "in_bundle": true,
+      "bundle_path": "modules/utilities/skills/setup-matt-pocock-skills/SKILL.md",
+      "dependency_origin": "internalized_in_eng_flow_v1",
       "called_by": [
-        "03-workflow-core/wayfinder/SKILL.md"
+        "modules/workflow-core/skills/wayfinder/SKILL.md"
       ],
       "purpose": "Optional interactive setup wizard to configure a remote issue tracker (GitHub, GitLab, Linear, etc.) for a repository.",
       "required_for_bundle": false,
@@ -55,19 +57,20 @@
     {
       "name": "grill-me",
       "invocation_form": "grill-me",
-      "in_bundle": false,
-      "dependency_origin": "external_harness_skill_non_mandatory_routing_mention",
+      "in_bundle": true,
+      "bundle_path": "modules/utilities/skills/grill-me/SKILL.md",
+      "dependency_origin": "internalized_in_eng_flow_v1_routing_alias",
       "called_by": [
-        "03-workflow-core/in-your-own-words/SKILL.md",
-        "03-workflow-core/reframe/SKILL.md",
-        "03-workflow-core/sharpen/SKILL.md"
+        "modules/workflow-core/skills/in-your-own-words/SKILL.md",
+        "modules/workflow-core/skills/reframe/SKILL.md",
+        "modules/workflow-core/skills/sharpen/SKILL.md"
       ],
-      "purpose": "Negative-routing boundary mention in frontmatter descriptions ('Do not use ... (use grill-me)'). Never invoked directly during execution.",
+      "purpose": "Negative-routing boundary mention in frontmatter descriptions ('Do not use ... (use grill-me)'). Internalized in eng-flow utilities.",
       "required_for_bundle": false,
       "required_for_feature": false,
       "applicable_feature": "Negative-routing description hint only",
       "missing_strategy": "No blocking impact; callers do not execute grill-me.",
-      "safe_alternative": "Use in-bundle grilling (03-workflow-core/grilling) or grill-with-docs (03-workflow-core/grill-with-docs) for structured design interviews."
+      "safe_alternative": "Use in-bundle grilling (modules/workflow-core/skills/grilling) or grill-with-docs (modules/workflow-core/skills/grill-with-docs) for structured design interviews."
     }
   ]
 }

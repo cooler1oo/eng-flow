@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""WorkBuddy hook gate.
+"""Execution gate core policy engine and state machine.
 
-Single file, standard library only, never spawns external processes.
-Subcommands: session | rules | pre | post | stop
+Standard library only. Exposes pure decision helpers (`evaluate_pre`,
+`evaluate_post`, `evaluate_stop`) alongside CLI subcommands:
+session | rules | pre | post | stop | reset-circuit.
 Unknown or empty subcommand exits 0 (fail-open).
 """
 
@@ -19,13 +20,17 @@ import time
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import state_store  # noqa: E402
+
 PLUGIN_ROOT = os.environ.get("PLUGIN_ROOT") or os.path.dirname(HERE)
 GATE_HOME = os.environ.get("GATE_HOME") or PLUGIN_ROOT
 STATE_DIR = os.environ.get("GATE_STATE_DIR") or os.path.join(PLUGIN_ROOT, "data")
 LOG_DIR = os.environ.get("GATE_LOG_DIR") or STATE_DIR
 
 GATE_VERSION = "1.3.0"
-MAX_LIST = 50
+MAX_LIST = 200
 TTL_SECONDS = 7 * 24 * 3600
 CLEANUP_INTERVAL = 3600
 LOG_MAX_BYTES = 4 * 1024 * 1024
@@ -235,37 +240,26 @@ def default_state(kind):
 
 def load(sid, kind):
     path = state_path(sid, kind)
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            value = json.load(handle)
-        if not isinstance(value, dict):
-            raise ValueError("not a dict")
-        return value
-    except FileNotFoundError:
-        return default_state(kind)
-    except (OSError, ValueError):
-        log("state-corrupt", sid=sid, kind=kind)
-        return default_state(kind)
+    return state_store.read_json(
+        path,
+        lambda: default_state(kind),
+        on_corrupt=lambda: log("state-corrupt", sid=sid, kind=kind),
+    )
 
 
 def save(sid, kind, value):
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-    except OSError:
-        return False
     path = state_path(sid, kind)
-    tmp = path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, ensure_ascii=False)
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        return False
+    return state_store.atomic_write_json(path, value)
+
+
+def _update_state(sid, kind, mutator):
+    path = state_path(sid, kind)
+    return state_store.atomic_update_json(
+        path,
+        lambda: default_state(kind),
+        mutator,
+        on_corrupt=lambda: log("state-corrupt", sid=sid, kind=kind),
+    )
 
 
 def cap(items, limit=MAX_LIST):
@@ -273,7 +267,7 @@ def cap(items, limit=MAX_LIST):
     for item in reversed(items):
         if item not in seen:
             seen.append(item)
-    return list(reversed(seen))[:limit]
+    return list(reversed(seen[:limit]))
 
 
 def drop_state(sid, kind):
@@ -928,55 +922,59 @@ def update_circuit_breaker(sid, cmd, passed):
     fp, norm_cmd = verify_command_fingerprint(cmd)
     if not fp:
         return None
-    cb = load(sid, "circuit_breaker")
-    if not isinstance(cb.get("counts"), dict):
-        cb["counts"] = {}
-    counts = cb["counts"]
-    if passed:
-        counts[fp] = 0
-        cb["last_fingerprint"] = fp
-        if cb.get("state") == "CIRCUIT_OPEN" and cb.get("open_fingerprint") == fp:
-            cb["state"] = "CLOSED"
-            cb["open_fingerprint"] = ""
-            cb["open_cmd"] = ""
-            log("circuit-closed", sid=sid, fingerprint=fp, reason="verify_passed")
-        cb["at"] = time.time()
-        save(sid, "circuit_breaker", cb)
-        return None
+    alert_holder: list[dict] = []
 
-    count = int(counts.get(fp, 0)) + 1
-    counts[fp] = count
-    cb["last_fingerprint"] = fp
-    cb["at"] = time.time()
-    if count >= 2:
-        cb["state"] = "CIRCUIT_OPEN"
-        cb["open_fingerprint"] = fp
-        cb["open_cmd"] = norm_cmd
-        cb["opened_at"] = time.time()
-        save(sid, "circuit_breaker", cb)
-        log(
-            "circuit-open",
-            sid=sid,
-            fingerprint=fp,
-            cmd=norm_cmd[:200],
-            failures=count,
-        )
-        msg = (
-            "[CIRCUIT_OPEN] 验证命令连续失败 %d 次（%s），已触发硬熔断："
-            "解除前禁止继续修改代码文件。请先使用只读诊断命令实证检验底层前提，"
-            "或切换验证目标 / 显式重置（GATE_CIRCUIT_RESET=1 或 reset-circuit）。"
-            % (count, norm_cmd[:160])
-        )
-        return {
-            "circuitState": "CIRCUIT_OPEN",
-            "rule": "CIRCUIT_OPEN",
-            "fingerprint": fp,
-            "failures": count,
-            "command": norm_cmd[:200],
-            "systemMessage": msg,
-        }
-    save(sid, "circuit_breaker", cb)
-    return None
+    def _mutate(cb):
+        if not isinstance(cb.get("counts"), dict):
+            cb["counts"] = {}
+        counts = cb["counts"]
+        if passed:
+            counts[fp] = 0
+            cb["last_fingerprint"] = fp
+            if cb.get("state") == "CIRCUIT_OPEN" and cb.get("open_fingerprint") == fp:
+                cb["state"] = "CLOSED"
+                cb["open_fingerprint"] = ""
+                cb["open_cmd"] = ""
+                log("circuit-closed", sid=sid, fingerprint=fp, reason="verify_passed")
+            cb["at"] = time.time()
+            return cb
+
+        count = int(counts.get(fp, 0)) + 1
+        counts[fp] = count
+        cb["last_fingerprint"] = fp
+        cb["at"] = time.time()
+        if count >= 2:
+            cb["state"] = "CIRCUIT_OPEN"
+            cb["open_fingerprint"] = fp
+            cb["open_cmd"] = norm_cmd
+            cb["opened_at"] = time.time()
+            log(
+                "circuit-open",
+                sid=sid,
+                fingerprint=fp,
+                cmd=norm_cmd[:200],
+                failures=count,
+            )
+            msg = (
+                "[CIRCUIT_OPEN] 验证命令连续失败 %d 次（%s），已触发硬熔断："
+                "解除前禁止继续修改代码文件。请先使用只读诊断命令实证检验底层前提，"
+                "待原失败验证命令跑绿，或经确认后显式重置（GATE_CIRCUIT_RESET=1 或 agate.py reset-circuit）。"
+                % (count, norm_cmd[:160])
+            )
+            alert_holder.append(
+                {
+                    "circuitState": "CIRCUIT_OPEN",
+                    "rule": "CIRCUIT_OPEN",
+                    "fingerprint": fp,
+                    "failures": count,
+                    "command": norm_cmd[:200],
+                    "systemMessage": msg,
+                }
+            )
+        return cb
+
+    _update_state(sid, "circuit_breaker", _mutate)
+    return alert_holder[0] if alert_holder else None
 
 
 def circuit_blocks_edit(sid):
@@ -988,8 +986,7 @@ def circuit_blocks_edit(sid):
     if cb.get("state") != "CIRCUIT_OPEN":
         return None
     open_fp = str(cb.get("open_fingerprint") or "")
-    last_fp = str(cb.get("last_fingerprint") or "")
-    if not open_fp or last_fp != open_fp:
+    if not open_fp:
         return None
     counts = cb.get("counts") if isinstance(cb.get("counts"), dict) else {}
     failures = int(counts.get(open_fp, 2))
@@ -1094,15 +1091,37 @@ def _has_unresolved_shell_var(val):
     return any(ch in val for ch in ("$", "%", "`"))
 
 
+def _extract_leading_cd_target(segment):
+    """If segment is a pure `cd <dir>` / `Set-Location <dir>`, return target dir else None."""
+    toks = tokens(segment)
+    if len(toks) < 2 or nested_payload(segment, toks):
+        return None
+    head = basename(toks[0])
+    if head not in ("cd", "set-location", "sl", "chdir"):
+        return None
+    args = [t for t in toks[1:] if not t.startswith("-")]
+    if len(args) != 1:
+        return None
+    return args[0]
+
+
 def install_plugin_has_no_skill_drift(cmd, cwd=""):
-    """Return True only when cmd is a single-segment install_plugin.py --install with 0 skill byte drift."""
+    """Return True only when cmd is a single-segment (or `cd <dir> &&`) install_plugin.py --install with 0 skill byte drift."""
     if not cmd or pure_readonly(cmd):
         return False
     segments = [strip_env_assign(s) for s in split_segments(cmd)]
     segments = [s for s in segments if s]
-    if len(segments) != 1:
+    effective_cwd = cwd
+    if len(segments) == 2:
+        cd_target = _extract_leading_cd_target(segments[0])
+        if not cd_target:
+            return False
+        effective_cwd = _resolve_fs_path(cd_target, cwd=cwd)
+        stripped = segments[1]
+    elif len(segments) == 1:
+        stripped = segments[0]
+    else:
         return False
-    stripped = segments[0]
     toks = tokens(stripped)
     if not toks or nested_payload(stripped, toks):
         return False
@@ -1111,20 +1130,20 @@ def install_plugin_has_no_skill_drift(cmd, cwd=""):
         return False
 
     if opts["source"] is not None:
-        src_dir = _resolve_fs_path(opts["source"], cwd=cwd)
+        src_dir = _resolve_fs_path(opts["source"], cwd=effective_cwd)
     else:
         src_dir = ""
         for tok in toks:
             if basename(tok) == "install_plugin.py":
-                script_fs = _resolve_fs_path(tok, cwd=cwd)
+                script_fs = _resolve_fs_path(tok, cwd=effective_cwd)
                 if script_fs and os.path.isfile(script_fs):
                     src_dir = os.path.dirname(os.path.dirname(script_fs))
                 break
         if not src_dir:
-            src_dir = _resolve_fs_path(cwd) if cwd else os.getcwd()
+            src_dir = _resolve_fs_path(effective_cwd) if effective_cwd else os.getcwd()
 
     if opts["target"] is not None:
-        dst_dir = _resolve_fs_path(opts["target"], cwd=cwd)
+        dst_dir = _resolve_fs_path(opts["target"], cwd=effective_cwd)
     else:
         home = os.path.expanduser("~")
         if not home or home == "~":
@@ -1195,9 +1214,33 @@ def is_skill_publish_path(path, cwd=""):
     norm = normalize_guard_path(path, cwd=cwd)
     if not norm:
         return False
+    home = os.path.expanduser("~")
+    plugins_root = (
+        normalize_guard_path(os.path.join(home, ".gemini", "config", "plugins"))
+        if home and home != "~"
+        else ""
+    )
+    eng_flow_root = (
+        normalize_guard_path(
+            os.path.join(home, ".gemini", "config", "plugins", "eng-flow")
+        )
+        if home and home != "~"
+        else ""
+    )
     for prefix in skill_publish_dirs():
-        if is_path_within(norm, prefix):
-            return True
+        if not is_path_within(norm, prefix):
+            continue
+        if plugins_root and prefix == plugins_root:
+            # 仅拦截插件中的技能资产或 eng-flow 插件自身，避免误拦其他插件的非技能配置
+            low = norm.lower()
+            if (
+                "/skills/" in low
+                or low.endswith("/skills")
+                or (eng_flow_root and is_path_within(norm, eng_flow_root))
+            ):
+                return True
+            continue
+        return True
     return False
 
 
@@ -1699,6 +1742,24 @@ def normpath(path):
     return os.path.abspath(path).replace("\\", "/")
 
 
+def is_in_workspace(path, cwd=""):
+    """Return True if path belongs to the active workspace (excludes brain artifacts and out-of-workspace files)."""
+    norm = normalize_guard_path(path, cwd=cwd)
+    if not norm:
+        return False
+    low = norm.lower()
+    if "/.gemini/antigravity/brain/" in low or low.endswith(
+        "/.gemini/antigravity/brain"
+    ):
+        return False
+    if cwd:
+        ws_root = _find_git_root(cwd) or _resolve_fs_path(cwd)
+        ws_norm = normalize_guard_path(ws_root)
+        if ws_norm:
+            return is_path_within(norm, ws_norm)
+    return True
+
+
 def is_front(path):
     low = normpath(path).lower()
     if low.endswith(FRONT_EXT):
@@ -1936,10 +1997,13 @@ def add_investigated_file(sid, path, cwd=""):
     norm = normalize_guard_path(path, cwd=cwd)
     if not norm:
         return
-    inv = load(sid, "investigated")
-    files = cap(list(inv.get("files", [])) + [norm])
-    inv.update({"files": files, "at": time.time()})
-    save(sid, "investigated", inv)
+
+    def _mutate(inv):
+        files = cap(list(inv.get("files", [])) + [norm])
+        inv.update({"files": files, "at": time.time()})
+        return inv
+
+    _update_state(sid, "investigated", _mutate)
 
 
 def target_investigated(path, inv, cwd=""):
@@ -1962,26 +2026,38 @@ def finish_edit(sid, path, cwd=""):
         return
     full = _resolve_fs_path(path, cwd=cwd)
     norm_key = normalize_guard_path(path, cwd=cwd)
-    pending = load(sid, "pending_edits")
-    if isinstance(pending, dict):
-        pending.pop(norm_key, None)
-        pending.pop(full, None)
-        save(sid, "pending_edits", pending)
+
+    def _pop_pending(pending):
+        if isinstance(pending, dict):
+            pending.pop(norm_key, None)
+            pending.pop(full, None)
+        return pending
+
+    _update_state(sid, "pending_edits", _pop_pending)
     if not (is_code(full) or is_front(full)):
         return
-    changed = load(sid, "changed")
-    changed["files"] = cap(list(changed.get("files", [])) + [full])
+    if not is_in_workspace(full, cwd=cwd):
+        return
+
+    def _mutate_changed(changed):
+        changed["files"] = cap(list(changed.get("files", [])) + [full])
+        if is_front(full):
+            changed["front"] = cap(list(changed.get("front", [])) + [full])
+        else:
+            changed["code"] = cap(list(changed.get("code", [])) + [full])
+        changed["edit_seq"] = int(changed.get("edit_seq") or 0) + 1
+        changed["at"] = time.time()
+        return changed
+
+    _update_state(sid, "changed", _mutate_changed)
     if is_front(full):
-        changed["front"] = cap(list(changed.get("front", [])) + [full])
-        nv = load(sid, "need_verify")
-        nv["files"] = cap(list(nv.get("files", [])) + [full])
-        nv["at"] = time.time()
-        save(sid, "need_verify", nv)
-    else:
-        changed["code"] = cap(list(changed.get("code", [])) + [full])
-    changed["edit_seq"] = int(changed.get("edit_seq") or 0) + 1
-    changed["at"] = time.time()
-    save(sid, "changed", changed)
+
+        def _mutate_nv(nv):
+            nv["files"] = cap(list(nv.get("files", [])) + [full])
+            nv["at"] = time.time()
+            return nv
+
+        _update_state(sid, "need_verify", _mutate_nv)
     clear_verification(sid)
 
 
@@ -1999,20 +2075,19 @@ def drop_pending(sid, tool, ti, cwd=""):
     raw_paths = _extract_tool_paths(ti)
     if not raw_paths:
         return
-    pending = load(sid, "pending_edits")
-    if not isinstance(pending, dict):
-        return
-    changed = False
-    for path in raw_paths:
-        for key in (
-            normalize_guard_path(path, cwd=cwd),
-            _resolve_fs_path(path, cwd=cwd),
-        ):
-            if key in pending:
+
+    def _mutate(pending):
+        if not isinstance(pending, dict):
+            return pending
+        for path in raw_paths:
+            for key in (
+                normalize_guard_path(path, cwd=cwd),
+                _resolve_fs_path(path, cwd=cwd),
+            ):
                 pending.pop(key, None)
-                changed = True
-    if changed:
-        save(sid, "pending_edits", pending)
+        return pending
+
+    _update_state(sid, "pending_edits", _mutate)
 
 
 def failure_affects_verification(tool, ti, sid, cwd=""):
@@ -2036,7 +2111,6 @@ def failure_affects_verification(tool, ti, sid, cwd=""):
 # ---------------------------------------------------------------- subcommands
 def heartbeat(sid):
     try:
-        os.makedirs(STATE_DIR, exist_ok=True)
         sha = ""
         try:
             with open(os.path.abspath(__file__), "rb") as handle:
@@ -2044,25 +2118,28 @@ def heartbeat(sid):
         except OSError:
             sha = ""
         path = os.path.join(STATE_DIR, "gate-alive")
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(
-                {
-                    "ts": now_iso(),
-                    "sid": sid,
-                    "gate_sha256": sha,
-                    "version": GATE_VERSION,
-                },
-                handle,
-                ensure_ascii=False,
-            )
-        os.replace(tmp, path)
+        ok = state_store.atomic_write_json(
+            path,
+            {
+                "ts": now_iso(),
+                "sid": sid,
+                "gate_sha256": sha,
+                "version": GATE_VERSION,
+            },
+        )
+        if not ok:
+            log("heartbeat-fail", sid=sid)
     except OSError:
         log("heartbeat-fail", sid=sid)
 
 
-def deny(reason, sid="", tool="", rule=""):
+def _deny_result(reason, sid="", tool="", rule=""):
     log("pre", decision="deny", rule=rule, tool=tool, sid=sid, reason=reason[:200])
+    return {"decision": "deny", "reason": reason, "rule": rule}
+
+
+def deny(reason, sid="", tool="", rule=""):
+    _deny_result(reason, sid=sid, tool=tool, rule=rule)
     write_json(
         {
             "hookSpecificOutput": {
@@ -2075,18 +2152,20 @@ def deny(reason, sid="", tool="", rule=""):
     sys.exit(0)
 
 
-def cmd_pre(inp):
+def evaluate_pre(inp):
+    """Pure decision seam for PreToolUse; returns {'decision', 'reason', 'rule'} without sys.exit."""
     tool = inp.get("tool_name") or inp.get("tool") or ""
     ti = inp.get("tool_input") if isinstance(inp.get("tool_input"), dict) else inp
     sid = inp.get("session_id") or inp.get("session") or "nosession"
     cmd = str(ti.get("command") or "")
+    verify_cmd = str(ti.get("verify_command") or "")
 
     cleanup()
 
     if tool in ("Bash", "PowerShell") and cmd and not pure_readonly(cmd):
         rule = danger(cmd)
         if rule:
-            deny(
+            return _deny_result(
                 DENY_REASON.get(rule, "rejected") + "（规则 %s）" % rule,
                 sid=sid,
                 tool=tool,
@@ -2099,7 +2178,19 @@ def cmd_pre(inp):
                 cwd=str(inp.get("cwd") or "")
             )
             if not ok_rel:
-                deny(rel_reason, sid=sid, tool=tool, rule="SKILL_RELEASE_GATE")
+                return _deny_result(
+                    rel_reason, sid=sid, tool=tool, rule="SKILL_RELEASE_GATE"
+                )
+
+    if verify_cmd and not pure_readonly(verify_cmd):
+        v_rule = danger(verify_cmd)
+        if v_rule:
+            return _deny_result(
+                DENY_REASON.get(v_rule, "rejected") + "（规则 %s）" % v_rule,
+                sid=sid,
+                tool=tool,
+                rule=v_rule,
+            )
 
     if tool in ("Edit", "Write", "MultiEdit"):
         cwd = str(inp.get("cwd") or "")
@@ -2107,7 +2198,7 @@ def cmd_pre(inp):
         for target in raw_paths:
             norm_target, matched_dir = find_protected_dir(target, cwd=cwd)
             if matched_dir:
-                deny(
+                return _deny_result(
                     "禁止向受保护目录写入或修改文件：%s（受保护前缀：%s，规则 PROTECTED_PATH）"
                     % (norm_target, matched_dir),
                     sid=sid,
@@ -2117,12 +2208,16 @@ def cmd_pre(inp):
             if is_skill_publish_path(target, cwd=cwd):
                 ok_rel, rel_reason = validate_skill_quality_report(cwd=cwd)
                 if not ok_rel:
-                    deny(rel_reason, sid=sid, tool=tool, rule="SKILL_RELEASE_GATE")
+                    return _deny_result(
+                        rel_reason, sid=sid, tool=tool, rule="SKILL_RELEASE_GATE"
+                    )
 
         has_code_target = False
         for target in raw_paths:
             fs_path = _resolve_fs_path(target, cwd=cwd)
-            if is_code(fs_path) or is_front(fs_path):
+            if (is_code(fs_path) or is_front(fs_path)) and is_in_workspace(
+                fs_path, cwd=cwd
+            ):
                 has_code_target = True
                 if is_main_protection_enabled(cwd=cwd, target_path=fs_path):
                     parent = os.path.dirname(fs_path)
@@ -2130,7 +2225,7 @@ def cmd_pre(inp):
                         parent if os.path.exists(parent) else cwd
                     )
                     if branch in ("main", "master"):
-                        deny(
+                        return _deny_result(
                             "当前处于受保护分支 %s，禁止直接修改代码文件：%s。请切换至特性分支后再修改（纯文档改动豁免）。（规则 PROTECT_MAIN）"
                             % (branch, normalize_guard_path(target, cwd=cwd) or target),
                             sid=sid,
@@ -2142,9 +2237,9 @@ def cmd_pre(inp):
             cb_block = circuit_blocks_edit(sid)
             if cb_block is not None:
                 open_cmd, failures = cb_block
-                deny(
+                return _deny_result(
                     "验证命令「%s」已连续失败 %d 次触发熔断（CIRCUIT_OPEN），禁止继续修改代码文件。"
-                    "请先使用只读诊断命令实证检验底层前提，或切换验证目标 / 显式重置（GATE_CIRCUIT_RESET=1 或 reset-circuit）。（规则 CIRCUIT_OPEN）"
+                    "请先使用只读诊断命令实证检验底层前提，待原失败验证命令跑绿，或经确认后显式重置（GATE_CIRCUIT_RESET=1 或 agate.py reset-circuit）。（规则 CIRCUIT_OPEN）"
                     % (open_cmd[:160], failures),
                     sid=sid,
                     tool=tool,
@@ -2152,37 +2247,96 @@ def cmd_pre(inp):
                 )
 
         inv = load(sid, "investigated")
-        pending = load(sid, "pending_edits")
-        pending_changed = False
+        to_mark_pending = []
         for target in raw_paths:
             fs_path = _resolve_fs_path(target, cwd=cwd)
-            if is_code(fs_path) or is_front(fs_path):
+            if (is_code(fs_path) or is_front(fs_path)) and is_in_workspace(
+                fs_path, cwd=cwd
+            ):
                 norm_target = normalize_guard_path(target, cwd=cwd)
                 is_new_file = tool in ("Write", "MultiEdit") and not os.path.exists(
                     fs_path
                 )
                 is_exempt = is_new_file or is_inv_exempt_artifact(fs_path)
                 if not is_exempt and not target_investigated(target, inv, cwd=cwd):
-                    deny(
+                    return _deny_result(
                         "改代码前必须先调查目标文件：%s。请先阅读目标文件或经搜索命中后再修改。（规则 INV）"
                         % (norm_target or target),
                         sid=sid,
                         tool=tool,
                         rule="INV",
                     )
-                pending[norm_target or fs_path] = time.time()
-                pending_changed = True
-        if pending_changed:
-            save(sid, "pending_edits", pending)
+                to_mark_pending.append(norm_target or fs_path)
+        if to_mark_pending:
+
+            def _add_pending(pending):
+                if not isinstance(pending, dict):
+                    pending = {}
+                now_ts = time.time()
+                for key in to_mark_pending:
+                    pending[key] = now_ts
+                return pending
+
+            _update_state(sid, "pending_edits", _add_pending)
 
     if tool in ("Bash", "PowerShell") and test_cmd(cmd):
         save(sid, "pending_verify", {"cmd": cmd[:200], "tool": tool, "at": time.time()})
 
     log("pre", decision="allow", tool=tool, sid=sid)
+    return {"decision": "allow", "reason": "", "rule": ""}
+
+
+def cmd_pre(inp):
+    res = evaluate_pre(inp)
+    if res.get("decision") == "deny":
+        write_json(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": res.get("reason") or "rejected",
+                }
+            }
+        )
     sys.exit(0)
 
 
-def cmd_post(inp, ok):
+def _record_verify_command_result(sid, tool, cmd, resp, passed):
+    """Record verify_command / shell verification outcomes into circuit_breaker and ran-check."""
+    if not passed:
+        if cmd and verify_tier(cmd):
+            return update_circuit_breaker(sid, cmd, passed=False)
+        return None
+    tier = verify_tier(cmd)
+    if not tier or exit_code(resp) != 0:
+        return None
+    if tier == "test" and response_has_zero_tests(resp):
+        log("post-zero-tests", tool=tool, sid=sid, cmd=cmd[:200])
+        return None
+    update_circuit_breaker(sid, cmd, passed=True)
+    edit_seq = int(load(sid, "changed").get("edit_seq") or 0)
+    prev = load(sid, "ran-check")
+    prev_fresh = int(prev.get("verify_seq", edit_seq + 1)) > edit_seq
+    if not (
+        prev.get("ok") and prev_fresh and prev.get("tier") == "test" and tier != "test"
+    ):
+        save(
+            sid,
+            "ran-check",
+            {
+                "ok": True,
+                "tier": tier,
+                "cmd": cmd[:200],
+                "exit_code": 0,
+                "verify_seq": edit_seq + 1,
+                "at": time.time(),
+            },
+        )
+    return None
+
+
+def evaluate_post(inp, ok):
+    """Pure decision seam for PostToolUse; returns {'output': dict, 'stderr': str}."""
     tool = inp.get("tool_name") or inp.get("tool") or ""
     ti = inp.get("tool_input") if isinstance(inp.get("tool_input"), dict) else inp
     resp = inp.get("tool_response") or {}
@@ -2192,8 +2346,9 @@ def cmd_post(inp, ok):
         ok = False
     if not tool:
         log("post-unknown", sid=sid)
-        return
+        return {"output": {}, "stderr": ""}
     cwd = str(inp.get("cwd") or "")
+    verify_cmd = str(ti.get("verify_command") or "")
     if not ok or not tool_result_ok(tool, resp):
         log(
             "post-fail",
@@ -2206,15 +2361,15 @@ def cmd_post(inp, ok):
         drop_pending(sid, tool, ti, cwd=cwd)
         if affects:
             clear_verification(sid)
-        if tool in ("Bash", "PowerShell"):
-            cmd = str(ti.get("command") or "")
-            if cmd and verify_tier(cmd):
-                alert = update_circuit_breaker(sid, cmd, passed=False)
-                if alert:
-                    sys.stderr.write(alert["systemMessage"] + "\n")
-                    sys.stderr.flush()
-                    write_json(alert, ascii_only=False)
-        return
+        fail_cmd = (
+            str(ti.get("command") or "")
+            if tool in ("Bash", "PowerShell")
+            else verify_cmd
+        )
+        alert = _record_verify_command_result(sid, tool, fail_cmd, resp, passed=False)
+        if alert:
+            return {"output": alert, "stderr": alert["systemMessage"] + "\n"}
+        return {"output": {}, "stderr": ""}
     log("post", decision="success", tool=tool, sid=sid, exit_code=exit_code(resp))
     if tool == "Read":
         for p in _extract_tool_paths(ti):
@@ -2228,6 +2383,8 @@ def cmd_post(inp, ok):
     elif tool in ("Edit", "Write", "MultiEdit"):
         for p in _extract_tool_paths(ti):
             finish_edit(sid, p, cwd=cwd)
+        if verify_cmd:
+            _record_verify_command_result(sid, tool, verify_cmd, resp, passed=True)
     elif tool == "BrowserVerify" or tool.startswith(DEVTOOLS_VERIFY_PREFIXES):
         edit_seq = int(load(sid, "changed").get("edit_seq") or 0)
         save(
@@ -2256,32 +2413,7 @@ def cmd_post(inp, ok):
                     "at": time.time(),
                 },
             )
-        tier = verify_tier(cmd)
-        if tier and exit_code(resp) == 0:
-            if tier == "test" and response_has_zero_tests(resp):
-                log("post-zero-tests", tool=tool, sid=sid, cmd=cmd[:200])
-            else:
-                update_circuit_breaker(sid, cmd, passed=True)
-                prev = load(sid, "ran-check")
-                prev_fresh = int(prev.get("verify_seq", edit_seq + 1)) > edit_seq
-                if not (
-                    prev.get("ok")
-                    and prev_fresh
-                    and prev.get("tier") == "test"
-                    and tier != "test"
-                ):
-                    save(
-                        sid,
-                        "ran-check",
-                        {
-                            "ok": True,
-                            "tier": tier,
-                            "cmd": cmd[:200],
-                            "exit_code": 0,
-                            "verify_seq": edit_seq + 1,
-                            "at": time.time(),
-                        },
-                    )
+        _record_verify_command_result(sid, tool, cmd, resp, passed=True)
         toks = first_segment_tokens(cmd)
         if toks:
             first = basename(toks[0])
@@ -2291,6 +2423,18 @@ def cmd_post(inp, ok):
                     if os.path.isabs(arg) or re.match(r"^[A-Za-z]:[\\/]", arg):
                         add_investigated_file(sid, arg)
                         break
+    return {"output": {}, "stderr": ""}
+
+
+def cmd_post(inp, ok):
+    res = evaluate_post(inp, ok)
+    stderr_text = res.get("stderr") or ""
+    if stderr_text:
+        sys.stderr.write(stderr_text)
+        sys.stderr.flush()
+    out = res.get("output") or {}
+    if out:
+        write_json(out, ascii_only=False)
 
 
 def _find_git_root(start):
@@ -2307,30 +2451,45 @@ def _find_git_root(start):
         cur = parent
 
 
-def cmd_stop(inp):
+def evaluate_stop(inp):
+    """Pure decision seam for Stop; returns {'decision': 'pass'|'block', 'reason': str, 'stderr': str}."""
     sid = inp.get("session_id") or inp.get("session") or "nosession"
+    cwd = str(inp.get("cwd") or "").strip()
     blocked = []
     released = []
+    stderr_parts: list[str] = []
 
     pending = load(sid, "pending_edits")
     if isinstance(pending, dict) and pending:
-        changed = load(sid, "changed")
-        need_verify = load(sid, "need_verify")
-        for path in pending.keys():
-            changed["files"] = cap(list(changed.get("files", [])) + [path])
-            if is_front(path):
-                changed["front"] = cap(list(changed.get("front", [])) + [path])
-                need_verify["files"] = cap(list(need_verify.get("files", [])) + [path])
-                need_verify["at"] = time.time()
-            elif is_code(path):
-                changed["code"] = cap(list(changed.get("code", [])) + [path])
-        changed["edit_seq"] = int(changed.get("edit_seq") or 0) + 1
-        changed["at"] = time.time()
-        save(sid, "changed", changed)
-        save(sid, "need_verify", need_verify)
+        pending_paths = [p for p in pending.keys() if is_in_workspace(p, cwd=cwd)]
         save(sid, "pending_edits", {})
-        # pending 表示“改过但收尾事件未到”，旧验证证据不可复用（AUD-018）
-        clear_verification(sid)
+        if pending_paths:
+
+            def _apply_pending_changed(changed):
+                for path in pending_paths:
+                    changed["files"] = cap(list(changed.get("files", [])) + [path])
+                    if is_front(path):
+                        changed["front"] = cap(list(changed.get("front", [])) + [path])
+                    elif is_code(path):
+                        changed["code"] = cap(list(changed.get("code", [])) + [path])
+                changed["edit_seq"] = int(changed.get("edit_seq") or 0) + 1
+                changed["at"] = time.time()
+                return changed
+
+            _update_state(sid, "changed", _apply_pending_changed)
+            front_pending = [p for p in pending_paths if is_front(p)]
+            if front_pending:
+
+                def _apply_pending_nv(need_verify):
+                    need_verify["files"] = cap(
+                        list(need_verify.get("files", [])) + front_pending
+                    )
+                    need_verify["at"] = time.time()
+                    return need_verify
+
+                _update_state(sid, "need_verify", _apply_pending_nv)
+            # pending 表示“改过但收尾事件未到”，旧验证证据不可复用（AUD-018）
+            clear_verification(sid)
 
     changed = load(sid, "changed")
     need_verify = load(sid, "need_verify")
@@ -2436,8 +2595,7 @@ def cmd_stop(inp):
                 )
         lines.append("Chinese detail: %s" % os.path.join(STATE_DIR, "last-block.txt"))
         lines.append("(Stop gate blocks each reason only once.)")
-        sys.stderr.write("\n".join(lines) + "\n")
-        sys.stderr.flush()
+        msg = "\n".join(lines)
         log(
             "stop",
             logname="stop-gate.log",
@@ -2445,7 +2603,7 @@ def cmd_stop(inp):
             sid=sid,
             reasons=",".join(r for r, _ in blocked),
         )
-        sys.exit(2)
+        return {"decision": "block", "reason": msg, "stderr": msg + "\n"}
 
     if released:
         rel_reasons = [r for r, _count in released]
@@ -2460,13 +2618,31 @@ def cmd_stop(inp):
                 "at": time.time(),
             },
         )
+        # 二次释放后清理已释放项，避免后续无新改动的每轮对话重复刷 unverified_release 日志
+        if "code" in rel_reasons or "frontend" in rel_reasons:
+
+            def _clear_released(ch):
+                if "code" in rel_reasons:
+                    ch["code"] = []
+                if "frontend" in rel_reasons:
+                    ch["front"] = []
+                ch["at"] = time.time()
+                return ch
+
+            _update_state(sid, "changed", _clear_released)
+        if "frontend" in rel_reasons:
+
+            def _clear_nv(nv):
+                nv["files"] = []
+                nv["at"] = time.time()
+                return nv
+
+            _update_state(sid, "need_verify", _clear_nv)
         for reason, _count in released:
-            sys.stderr.write(
+            stderr_parts.append(
                 "[STOP GATE][UNVERIFIED_RELEASE] RELEASED WITHOUT VERIFICATION: %s (second Stop). "
                 "Audit recorded in stop-gate.log.\n" % reason
             )
-        sys.stderr.flush()
-        # Do not exit early: DOCS_GOVERNANCE Fail-Closed gate below must still run.
 
     try:
         import json as _json
@@ -2478,7 +2654,7 @@ def cmd_stop(inp):
         _signed_path = os.environ.get("GATE_ADOPTED_FILE") or os.path.join(
             GATE_HOME, "adopted.json"
         )
-        _raw_cwd = str(inp.get("cwd") or "").strip() or os.getcwd()
+        _raw_cwd = cwd or os.getcwd()
         _git_root = _find_git_root(_raw_cwd)
         if os.path.isfile(_runner) and _git_root:
             _r = _sp.run(
@@ -2507,12 +2683,15 @@ def cmd_stop(inp):
                         _h.write(now_iso() + "\n" + (_r.stdout or "") + "\n")
                 except OSError:
                     pass
-                sys.stderr.write(
+                msg = (
                     "[STOP GATE] rules incomplete in this repo "
-                    "(run.py --install). Detail in last-block.txt\n"
+                    "(run.py --install). Detail in last-block.txt"
                 )
-                sys.stderr.flush()
-                sys.exit(2)
+                return {
+                    "decision": "block",
+                    "reason": msg,
+                    "stderr": "".join(stderr_parts) + msg + "\n",
+                }
             _hint_key = "_hinted_" + _git_root
             if _r.returncode == 1 and not _is_signed and not _signed.get(_hint_key):
                 _signed[_hint_key] = time.time()
@@ -2521,87 +2700,25 @@ def cmd_stop(inp):
                         _json.dump(_signed, _fh, ensure_ascii=False)
                 except OSError:
                     pass
-                sys.stderr.write(
+                stderr_parts.append(
                     "[STOP GATE] rules not installed here (one-time hint): "
                     'python "%s" --install\n' % _runner
                 )
-                sys.stderr.flush()
     except Exception:  # noqa: BLE001  # fail-open hint
         pass
 
-    # 第一层强制闸门：当目标仓库配置了 Harness 文档同步治理体系时，Stop 钩子独立阻断未同步文档的任务完成（Fail-Closed）。
-    try:
-        import subprocess as _sp
-
-        _gov_cwd = str(inp.get("cwd") or "").strip() or os.getcwd()
-        _gov_root = _find_git_root(_gov_cwd)
-        if _gov_root:
-            _gov_script = os.path.join(_gov_root, "scripts", "docs_governance.py")
-            _gov_reg = os.path.join(_gov_root, "docs", "harness", "registry.json")
-            if os.path.isfile(_gov_script) and os.path.isfile(_gov_reg):
-                _gr = _sp.run(
-                    [
-                        sys.executable,
-                        _gov_script,
-                        "--check-all",
-                        "--mode",
-                        "working-tree",
-                    ],
-                    cwd=_gov_root,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=15,
-                )
-                if _gr.returncode != 0:
-                    _detail = (
-                        (_gr.stdout or "").strip()
-                        or (_gr.stderr or "").strip()
-                        or "docs_governance.py returned non-zero exit code"
-                    )
-                    try:
-                        os.makedirs(STATE_DIR, exist_ok=True)
-                        with open(
-                            os.path.join(STATE_DIR, "last-block.txt"),
-                            "w",
-                            encoding="utf-8",
-                        ) as _h:
-                            _h.write(now_iso() + "\n" + _detail + "\n")
-                    except OSError:
-                        pass
-                    sys.stderr.write(
-                        "[STOP GATE][DOCS_GOVERNANCE] 文档同步治理检查未通过，禁止结束任务：\n"
-                        + _detail
-                        + "\n"
-                    )
-                    sys.stderr.flush()
-                    log(
-                        "stop",
-                        logname="stop-gate.log",
-                        decision="block",
-                        sid=sid,
-                        reasons="docs_governance",
-                    )
-                    sys.exit(2)
-    except SystemExit:
-        raise
-    except Exception as _exc:  # noqa: BLE001  # Fail-Closed: 文档门禁异常不可静默放行
-        sys.stderr.write(
-            "[STOP GATE][DOCS_GOVERNANCE] 文档同步治理检查执行异常（Fail-Closed 阻断）: %r\n"
-            % (_exc,)
-        )
-        sys.stderr.flush()
-        log(
-            "stop",
-            logname="stop-gate.log",
-            decision="block",
-            sid=sid,
-            reasons="docs_governance_error",
-        )
-        sys.exit(2)
-
     log("stop", logname="stop-gate.log", decision="pass", sid=sid)
+    return {"decision": "pass", "reason": "", "stderr": "".join(stderr_parts)}
+
+
+def cmd_stop(inp):
+    res = evaluate_stop(inp)
+    stderr_text = res.get("stderr") or ""
+    if stderr_text:
+        sys.stderr.write(stderr_text)
+        sys.stderr.flush()
+    if res.get("decision") == "block":
+        sys.exit(2)
     sys.exit(0)
 
 

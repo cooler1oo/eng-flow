@@ -8,9 +8,9 @@
 
 | 脚本路径 | 职责与用途 | 常用运行命令 | 验证状态 |
 |---|---|---|---|
-| `scripts/install_plugin.py` | **零漂移插件同步与 SHA-256 校验器**：把仓库中的 `plugin.json`、`hooks.json`、`contracts/`、`modules/`、`workflows/` 同步到 `~/.gemini/config/plugins/eng-flow/`，并逐文件校验哈希一致。 | `python scripts/install_plugin.py --install --verify` | `runtime-verified` |
+| `scripts/install_plugin.py` | **零漂移插件同步与 SHA-256 校验器**：把仓库中的 `plugin.json`、`hooks.json`、`contracts/`、`modules/`、`rules/`、`tools/`、`workflows/` 同步到 `~/.gemini/config/plugins/eng-flow/`（自动排除 `modules/execution-gate/` 下的嵌套旧清单与测试目录），并逐文件校验哈希一致。 | `python scripts/install_plugin.py --install --verify` | `runtime-verified` |
 | `scripts/docs_governance.py` | **【新增】双层文档同步治理核心引擎**：执行资产双向一致性检查、失效链接扫描、公开仓库敏感信息防泄漏检查、Git Diff 影响面分析、纯内部变更依据校验与受控紧急例外审计。 | `python scripts/docs_governance.py --check-all --mode working-tree` | `runtime-verified` |
-| `scripts/related_tests.py` | **PR 相关快测试选择器**：基于 `git diff` 与 Python AST 导入图，仅挑选受本次改动影响的快测试（跳过 `@pytest.mark.slow`）；**必须保留 `.as_posix()` 以防 Windows 反斜杠失配漏跑测试**。 | `python scripts/related_tests.py origin/main` | `static-verified` |
+| `scripts/related_tests.py` | **PR 相关快测试选择器**：基于 `git diff`、命名空间模块识别、Python AST 导入图与 Monorepo 精准路径映射，仅挑选受本次改动影响的快测试（跳过 `@pytest.mark.slow`）；**必须保留 `.as_posix()` 以防 Windows 反斜杠失配漏跑测试**。 | `python scripts/related_tests.py origin/main` | `runtime-verified` |
 | `scripts/check_upstream.py` | **上游仓库只读追踪器**：离线校验 `upstream-manifest.json` 结构，在线只读对比上游 `mattpocock-skills` 与 `ponytail` 是否有新提交（绝不自动覆盖本地适配）。 | `python scripts/check_upstream.py --offline` | `static-verified` |
 
 ---
@@ -27,21 +27,21 @@
 
 ---
 
-## 三、模块内部脚本（`modules/*/scripts/`，14 个）
+## 三、模块内部脚本（`modules/*/scripts/`，13 个）
 
-### 1. `execution-gate` 运行时（3 个）
-- `modules/execution-gate/scripts/agate.py`：Antigravity 协议适配器（双向转换载荷与 `decision` 字段）。
-- `modules/execution-gate/scripts/gate_core.py`：核心规则引擎（高危命令、受保护路径、先查后改、主分支保护、2 次熔断、测试验证状态机、文档治理 Stop 拦截）。
+### 1. `execution-gate` 运行时（4 个）
+- `modules/execution-gate/scripts/agate.py`：薄宿主协议适配器（自动区分 `MODULE_ROOT` 与 `PLUGIN_ROOT` 避免 `GATE_HOME` 偏移，直接调用纯决策接口，支持 `apply_edits.verify`、`call_mcp_tool` 写/执行通道与驼峰错误识别，并提供 `dispatch_event()` 进程内测试 `seam`）。
+- `modules/execution-gate/scripts/gate_core.py`：核心规则引擎（高危命令、受保护路径、先查后改、主分支保护、2 次严格熔断、工作区限定测试验证状态机与纯决策 seam）。
+- `modules/execution-gate/scripts/state_store.py`：纯标准库跨进程文件锁与唯一临时文件原子 JSON 状态存储模块（消除并行工具调用竞态丢状态）。
 - `modules/execution-gate/checks/run.py`：项目级质量闸安装器与 `--status` 巡检器。
 
-### 2. `ponytail` 运行时（4 个 Node.js 脚本）
-- `modules/ponytail/scripts/antigravity-hook.js`：Antigravity `SessionStart` / `PreInvocation` 钩子入口。
-- `modules/ponytail/scripts/ponytail-config.js`：解析档位优先级（环境变量 > 配置文件 > 默认 `full`）。
+### 2. `ponytail` 运行时（3 个 Node.js 脚本）
+- `modules/ponytail/scripts/antigravity-hook.js`：Antigravity `SessionStart` / `PreInvocation` 钩子入口（唯一临时文件原子写入，优先级：`PONYTAIL_MODE` > 持久化状态 > 默认档位）。
+- `modules/ponytail/scripts/ponytail-config.js`：极简 Antigravity 档位配置解析器（环境变量 `PONYTAIL_DEFAULT_MODE` > 配置文件 > 默认 `full`；已删除非 Antigravity 宿主死代码）。
 - `modules/ponytail/scripts/ponytail-instructions.js`：按档位生成精简指令文本。
-- `modules/ponytail/scripts/ponytail-runtime.js`：运行时状态读写辅助模块。
 
-### 3. `skill-engineering` 评测与打包工具链（7 个 Python 脚本）
-- `validate_skill.py`：静态校验 `SKILL.md` 格式、frontmatter 与命名规范。
+### 3. `skill-engineering` 评测与打包工具链（7 个 Python 脚本，均已统一 UTF-8 stdio 编码）
+- `validate_skill.py`：静态校验 `SKILL.md` 格式、frontmatter、命名规范与代码块语法（已修复 Windows 下 JS 代码块临时文件锁问题）。
 - `score_review.py`：结合静态验证分（权重 0.2）与独立评审分计算 Rubric 总分。
 - `adapt_comparator.py`：对双盲对比结果安全解盲，生成规范评测记录。
 - `aggregate_benchmark.py`：汇总多轮 Grader 与 Comparator 统计基准。
@@ -72,6 +72,6 @@
 
 | 流水线文件 | 工作流名称 | 触发时机 | 执行内容与作用 |
 |---|---|---|---|
-| `.github/workflows/pr-fast.yml` | `PR 快检查`（Job: `fast`） | Pull Request | 限时 5 分钟：跑 `ruff check .`、`ruff format --check .`、`mypy`（覆盖 `app`/`tests`/`scripts`/`workflows`/`tools`）、`python -m tools.eng_checks --arch`、`python -m tools.doc_checks --changed` + `scripts/related_tests.py`（仅跑受改动影响的快测试）。 |
+| `.github/workflows/pr-fast.yml` | `PR 快检查`（Job: `fast`） | Pull Request | 限时 5 分钟：跑 `ruff check .`、`ruff format --check .`、`mypy`（全仓 0 排除）、`python -B -m tools.eng_checks --arch`、`python -B -m tools.eng_checks --ts-guard`、`python -B -m tools.doc_checks --changed` + `scripts/related_tests.py`（仅跑受改动影响的快测试）。 |
 | `.github/workflows/docs-governance.yml` | `文档同步治理门禁`（Job: `docs-governance`） | Pull Request & Push to `main` | **【第二层独立合并闸门】**：独立运行 `scripts/docs_governance.py --check-all --mode pr --base origin/<base>`，校验资产一致性、链接、敏感信息防泄漏、工作流改动增量文档同步与变更摘要。**配置为 `main` 分支 Required Status Check，失败即阻止合并。** |
-| `.github/workflows/main-full.yml` | `主分支全量测试`（Job: `full`） | Push to `main` | 合入 `main` 后跑全量 `pytest`（包含 `@pytest.mark.slow` 慢测试），作为发布基线。 |
+| `.github/workflows/main-full.yml` | `主分支全量测试`（Job: `full`） | Push to `main` | 合入 `main` 后跑全套静态/架构/文档治理检查（`ruff`、`mypy`、`--arch`、`--ts-guard`、`doc_checks --all`、`docs_governance --check-consistency`）以及全量 `pytest`（含 `@pytest.mark.slow` 的 `test_e2e_multilang.py` 多语言全链路测试与 `test_ponytail_hook.py` Node 运行时测试），作为发布基线。 |

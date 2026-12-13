@@ -47,23 +47,30 @@ For each Bucket D (regression) and Bucket B (gap) finding, log: root cause, exac
 
 ### Phase 7: Release Gate and Persistence (Mandatory Blocking Gate)
 
-Prefer running Phases 4-7 through the native Antigravity orchestrator `workflows/skill_eval_workflow.py` (output contract: `contracts/schemas/skill-eval-pipeline.schema.json`), or invoke the shared gate evaluator directly:
+Prefer running Phases 4-7 through the native Antigravity orchestrator entrypoint (plugin root defaults to `~/.gemini/config/plugins/eng-flow`, overridable via `$ENG_FLOW_PLUGIN_ROOT`):
+
+```text
+ScriptPath: ~/.gemini/config/plugins/eng-flow/workflows/entrypoints/skill_eval.workflow
+Args: {"skill_name": "<name>", "skill_dir": "<abs-path>", "eval_workspace": "<abs-path>", "eval_prompts": ["..."]}
+```
+
+Or invoke the shared gate evaluator directly:
 
 ```bash
-python modules/skill-engineering/scripts/evaluate_quality_gates.py \
+python ~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/evaluate_quality_gates.py \
   --review <temp-dir>/review_score.json \
   --benchmark <eval-workspace>/iteration-N/benchmark.json \
   --trigger-eval <eval-workspace>/iteration-N/trigger_eval.json \
   --output <eval-workspace>/iteration-N/quality_gates_report.json
 ```
 
-Before deploying a multi-skill bundle, verify external skill dependencies with `modules/skill-engineering/scripts/check_dependencies.py` against `contracts/external-dependencies.json`.
+Before deploying a multi-skill bundle, verify external skill dependencies with `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/check_dependencies.py` against `~/.gemini/config/plugins/eng-flow/contracts/external-dependencies.json`.
 
-**Deterministic Hard Gate**: Release persistence is enforced fail-closed by `modules/execution-gate/` (any missing/invalid report, `status != "PASS"`, or `can_persist != true` blocks persistence with a non-zero exit). Only persist when `evaluate_quality_gates.py` returns `PASS` (`can_persist: true`).
+**Deterministic Hard Gate**: Release persistence is enforced fail-closed by `execution-gate` (any missing/invalid report, `status != "PASS"`, or `can_persist != true` blocks persistence with a non-zero exit). Only persist when `evaluate_quality_gates.py` returns `PASS` (`can_persist: true`).
 
 ## Bundled Resources
 
 - `references/quality-gates.md`: Single source of truth for all release thresholds, weighted/core/critical calculations, exception policy, and status labels.
 - `references/evaluation-protocol.md`: Read before Phase 5 to enforce Experiment A/B separation, fair controls, and anti-overfitting splits.
-- Shared scripts live under `modules/skill-engineering/scripts/` (`evaluate_quality_gates.py`, `check_dependencies.py`, `validate_skill.py`, `score_review.py`, `adapt_comparator.py`, `aggregate_benchmark.py`, `package_skill.py`).
-- Shared JSON Schemas live under `contracts/schemas/`.
+- Shared scripts live under `~/.gemini/config/plugins/eng-flow/modules/skill-engineering/scripts/` (`evaluate_quality_gates.py`, `check_dependencies.py`, `validate_skill.py`, `score_review.py`, `adapt_comparator.py`, `aggregate_benchmark.py`, `package_skill.py`).
+- Shared JSON Schemas live under `~/.gemini/config/plugins/eng-flow/contracts/schemas/`.

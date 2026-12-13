@@ -40,19 +40,19 @@
 Antigravity 原生 `run_workflow` 工具允许用 Python 脚本确定性地编排多个智能体（`phase` / `parallel` / `pipeline` / `agent`），且要求每个智能体必须返回符合 JSON Schema 的结构化结果。本仓库目前落地了 2 个经过完整单测验证的原生编排器：
 
 ### 6. `code_review_workflow.py`（双轴代码评审编排器）
-- **真实路径**：`workflows/code_review_workflow.py`（测试：`tests/test_workflows.py`）。状态：`enabled-active`（`runtime-verified`）。
+- **真实路径**：主模块 `workflows/code_review_workflow.py` + 顶层 `run_workflow` 入口 `workflows/entrypoints/code_review.workflow`（测试：`tests/test_workflows.py`）。状态：`enabled-active`（`runtime-verified`）。
 - **核心作用**：把 `code-review` 技能的“双轴并行评审”固化为确定性 Python 编排：
-  1. 并行启动两个只读子代理：
-     - **Standards 轴**：基于 `fixed_point`（基准提交/分支）审查代码规范与坏味道，并**自动挂载 `contracts/checklists/security.md` 安全检查清单**。
+  1. 拆清 `plugin_root`（插件资产根，默认 `~/.gemini/config/plugins/eng-flow`，支持 `ENG_FLOW_PLUGIN_ROOT` / `args.plugin_root`）与 `target_workspace`（被评审外部业务目录 `WORKSPACES[0]`），跨项目零漂移运行。
+  2. 并行启动两个只读子代理：
+     - **Standards 轴**：基于 `fixed_point` 审查代码规范与坏味道，自动挂载 `contracts/checklists/security.md`、`code-review/references/smell-baseline.md` 及目标仓库的 `CODING_STANDARDS.md`（若存在）。
      - **Spec 轴**：对照规格说明书核查需求遗漏与行为漂移。
-  2. 对两个轴的发现按 `P0 > P1 > P2` 排序、去重汇总。
-  3. 使用 `contracts/schemas/code-review-report.schema.json` 做强 Schema 校验——存在任何 `P0` 或 `P1` 发现时判定为阻断（blocking）。
-- **分层约束**：遵守 `layer_rules.toml`，只读取 `contracts/`，绝不反向导入 `modules/` 或 `scripts/`。
+  3. 对两个轴的发现按 `P0 > P1 > P2` 排序、去重汇总，并以 `code-review-report.schema.json`（含无 `jsonschema` 时的纯标准库回退校验）强校验。
+- **分层约束**：遵守 `layer_rules.toml`，绝不反向导入 `modules/` 或 `scripts/`。
 
 ### 7. `skill_eval_workflow.py`（技能工程 P4~P7 评测发布编排器）
-- **真实路径**：`workflows/skill_eval_workflow.py`（测试：`tests/test_workflows.py`）。状态：`enabled-active`（`runtime-verified`）。
-- **核心作用**：串联技能工程的静态校验、独立评审、双盲 A/B 实证评测与最终质量门禁：
-  - **P4**：子进程调用 `validate_skill.py` + 独立 Reviewer 子代理按 Rubric 打分 + `score_review.py` 计算加权分。
-  - **P5**：隔离运行无技能 vs 有技能 A/B 任务 + `adapt_comparator.py` 解盲 + `aggregate_benchmark.py` 汇总统计。
-  - **P7**：调用 `evaluate_quality_gates.py` 做 Fail-Closed 发布判定，输出强校验符合 `contracts/schemas/skill-eval-pipeline.schema.json` 的报告供 `execution-gate` 消费。
+- **真实路径**：主模块 `workflows/skill_eval_workflow.py` + 顶层 `run_workflow` 入口 `workflows/entrypoints/skill_eval.workflow`（测试：`tests/test_workflows.py`）。状态：`enabled-active`（`runtime-verified`）。
+- **核心作用**：串联技能工程的静态校验、独立评审、A/B 实证评测与最终质量门禁：
+  - **P4**：子进程调用 `validate_skill.py` + 独立 Reviewer 子代理按真实 8 维度 Rubric（`description.json`/`content.json` 动态注入锚点）打分 + `score_review.py` 计算加权分。
+  - **P5**：`workspace="branch"` 隔离运行无技能 vs 有技能 A/B 任务并通过 `finish.response` 带回产物落盘，再由只读 Grader 代理生成 `grading.json` 与 `timing.json`，经 `aggregate_benchmark.py` 汇总统计。
+  - **P7**：调用 `evaluate_quality_gates.py` 做 Fail-Closed 发布判定，强校验符合 `skill-eval-pipeline.schema.json`，并同步镜像 `quality_gates_report.json` 到 `target_workspace/.scratch/skill-engineering/` 供 `execution-gate` 直接消费。
 - **分层约束**：仅通过 `subprocess` 调用 `modules/skill-engineering/scripts/` 脚本，保持与 `modules/` 源码解耦。

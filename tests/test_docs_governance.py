@@ -339,8 +339,10 @@ def test_controlled_emergency_waiver_validation(tmp_path: Path) -> None:
     assert report_ok["meta"]["waiver_used"]["id"] == "W-2"
 
 
-def test_execution_gate_stop_hook_blocks_and_passes(tmp_path: Path) -> None:
-    """场景 6（第一层实测）：Harness 内部 execution-gate Stop 钩子真实阻断与放行。"""
+def test_execution_gate_stop_hook_decoupled_from_docs_governance_and_cli_blocks(
+    tmp_path: Path,
+) -> None:
+    """场景 6：Stop 钩子不再因文档未同步卡死 WIP，文档同步门禁由 staged/pr 门禁 Fail-Closed 兜底。"""
     repo = _init_mini_repo(tmp_path)
     agate = REPO_ROOT / "modules" / "execution-gate" / "scripts" / "agate.py"
     state_dir = tmp_path / "gate_state"
@@ -352,14 +354,15 @@ def test_execution_gate_stop_hook_blocks_and_passes(tmp_path: Path) -> None:
 
     payload = json.dumps({"conversationId": "test-doc-gate-sid", "cwd": str(repo)})
 
-    # 1. 修改 Skill 但不改文档 -> agate.py stop 必须返回 decision="continue" 阻断
-    (
+    # 1. 修改 Skill 但不改文档 -> Stop 钩子不卡死 WIP（返回 {}），但 staged 门禁必须 Fail-Closed 阻断
+    skill_path = (
         repo / "modules" / "workflow-core" / "skills" / "demo-skill" / "SKILL.md"
-    ).write_text(
+    )
+    skill_path.write_text(
         "---\nname: demo-skill\ndescription: updated\n---\n# Demo Updated\n",
         encoding="utf-8",
     )
-    res_block = subprocess.run(
+    res_stop = subprocess.run(
         [sys.executable, str(agate), "stop"],
         input=payload,
         capture_output=True,
@@ -368,29 +371,40 @@ def test_execution_gate_stop_hook_blocks_and_passes(tmp_path: Path) -> None:
         env=env,
         check=True,
     )
-    out_block = json.loads(res_block.stdout)
-    assert out_block.get("decision") == "continue"
-    assert "DOCS_GOVERNANCE" in out_block.get("reason", "")
+    assert json.loads(res_stop.stdout) == {}
 
-    # 2. 增量同步更新 core.md 与 CHANGELOG.md 后 -> agate.py stop 放行（返回 {}）
-    (repo / "docs" / "harness" / "components" / "core.md").write_text(
+    subprocess.run(
+        ["git", "add", str(skill_path)],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+    )
+    code_staged_block, report_block = gov.run_governance(
+        repo, do_consistency=True, do_diff=True, mode="staged", base_ref=None
+    )
+    assert code_staged_block == 2
+    assert any(i["code"] == "MISSING_DOC_UPDATE" for i in report_block["issues"])
+
+    # 2. 增量同步更新 core.md 与 CHANGELOG.md 并暂存后 -> staged 门禁放行（返回 0）
+    core_doc = repo / "docs" / "harness" / "components" / "core.md"
+    changelog_doc = repo / "docs" / "harness" / "CHANGELOG.md"
+    core_doc.write_text(
         "# Core\n\n- demo-skill (updated)\n- docs_governance.py\n- helper.py\n",
         encoding="utf-8",
     )
-    (repo / "docs" / "harness" / "CHANGELOG.md").write_text(
+    changelog_doc.write_text(
         "# Changelog\n\n## [v1.0.1]\nUpdated demo-skill.\n", encoding="utf-8"
     )
-    res_pass = subprocess.run(
-        [sys.executable, str(agate), "stop"],
-        input=payload,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        env=env,
+    subprocess.run(
+        ["git", "add", str(core_doc), str(changelog_doc)],
+        cwd=str(repo),
         check=True,
+        capture_output=True,
     )
-    out_pass = json.loads(res_pass.stdout)
-    assert out_pass == {}
+    code_staged_pass, _ = gov.run_governance(
+        repo, do_consistency=True, do_diff=True, mode="staged", base_ref=None
+    )
+    assert code_staged_pass == 0
 
 
 def test_git_rename_and_non_ascii_paths_and_hardened_waivers(tmp_path: Path) -> None:
@@ -486,3 +500,70 @@ def test_git_rename_and_non_ascii_paths_and_hardened_waivers(tmp_path: Path) -> 
     codes_w = {i["code"] for i in rep_w["issues"]}
     assert "WAIVER_EXPIRED" in codes_w
     assert "MISSING_DOC_UPDATE" in codes_w
+
+
+def test_short_component_name_requires_word_boundary_match(tmp_path: Path) -> None:
+    """短组件名（如 pr）必须按词边界匹配，避免被 project/print 误判为已记录文档。"""
+    repo = _init_mini_repo(tmp_path)
+    (repo / "modules" / "workflow-core" / "skills" / "pr").mkdir(parents=True)
+    (repo / "modules" / "workflow-core" / "skills" / "pr" / "SKILL.md").write_text(
+        "---\nname: pr\ndescription: pr helper\n---\n# PR\n", encoding="utf-8"
+    )
+    reg_path = repo / "docs" / "harness" / "registry.json"
+    reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    reg["components"].append(
+        {
+            "id": "skill:pr",
+            "name": "pr",
+            "category": "skill",
+            "source_path": "modules/workflow-core/skills/pr/SKILL.md",
+            "doc_path": "docs/harness/components/core.md",
+        }
+    )
+    reg_path.write_text(json.dumps(reg, indent=2), encoding="utf-8")
+
+    # 正文只含 project/print（不含独立词 pr）-> 必须报 COMPONENT_NOT_DOCUMENTED
+    core_md = repo / "docs" / "harness" / "components" / "core.md"
+    core_md.write_text(
+        "# Core\n\n- demo-skill\n- docs_governance.py\n- helper.py\n\nThis project can print prompts.\n",
+        encoding="utf-8",
+    )
+    issues_miss = gov.check_consistency(repo)
+    assert any(
+        i.code == "COMPONENT_NOT_DOCUMENTED" and "pr" in i.message for i in issues_miss
+    ), issues_miss
+
+    # 补上独立反引号 `pr` -> 校验通过
+    core_md.write_text(
+        core_md.read_text(encoding="utf-8") + "- `pr`: pull request helper\n",
+        encoding="utf-8",
+    )
+    assert gov.check_consistency(repo) == []
+
+
+def test_auto_discovery_covers_module_scripts_tools_entrypoints_and_rules(
+    tmp_path: Path,
+) -> None:
+    """自动发现应覆盖 modules/*/scripts、tools/、workflows/entrypoints、contracts/*.json 与 rules/AGENTS.md。"""
+    repo = _init_mini_repo(tmp_path)
+    (repo / "modules" / "demo" / "scripts").mkdir(parents=True)
+    (repo / "modules" / "demo" / "scripts" / "hook.js").write_text(
+        "// js\n", encoding="utf-8"
+    )
+    (repo / "tools" / "eng_checks").mkdir(parents=True)
+    (repo / "tools" / "eng_checks" / "new_rule.py").write_text(
+        "pass\n", encoding="utf-8"
+    )
+    (repo / "workflows" / "entrypoints").mkdir(parents=True)
+    (repo / "workflows" / "entrypoints" / "demo.workflow").write_text(
+        "pass\n", encoding="utf-8"
+    )
+    (repo / "rules").mkdir(parents=True)
+    (repo / "rules" / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+
+    issues = gov.check_consistency(repo)
+    unreg = {i.path for i in issues if i.code == "UNREGISTERED_COMPONENT"}
+    assert "modules/demo/scripts/hook.js" in unreg
+    assert "tools/eng_checks/new_rule.py" in unreg
+    assert "workflows/entrypoints/demo.workflow" in unreg
+    assert "rules/AGENTS.md" in unreg

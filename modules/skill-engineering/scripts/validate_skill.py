@@ -280,19 +280,35 @@ def validate_skill_dir(skill_dir: Path) -> dict:
                     errors.append(f"Python syntax error in SKILL.md code block: {exc}")
                     syntax_ok = False
         elif lang in ("javascript", "js"):
-            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=True) as tmp:
-                tmp.write(code)
-                tmp.flush()
+            tmp_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    "w", suffix=".js", encoding="utf-8", delete=False
+                ) as tmp:
+                    tmp.write(code)
+                    tmp_path = Path(tmp.name)
                 proc = subprocess.run(
-                    ["node", "--check", tmp.name],
+                    ["node", "--check", str(tmp_path)],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
                 if proc.returncode != 0:
                     errors.append(
                         f"JS syntax error in SKILL.md code block: {proc.stderr.strip()}"
                     )
                     syntax_ok = False
+            except FileNotFoundError:
+                warnings.append(
+                    "Skipped JS syntax check in SKILL.md: `node` not found on PATH"
+                )
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
 
     scripts_dir = skill_dir / "scripts"
     if scripts_dir.is_dir():
@@ -323,7 +339,15 @@ def validate_skill_dir(skill_dir: Path) -> dict:
     }
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_stdio()
     if len(sys.argv) < 2:
         print("Usage: python3 validate_skill.py <skill_directory> [--json]")
         return 1
